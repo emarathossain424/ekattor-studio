@@ -11,7 +11,11 @@ Card #25:
 Card #26:
     POST /api/orders                     a new order: her photo and her choices
     POST /api/orders/{order_id}/photos   the angle photo the director asked for (D64)
-Card #27 adds the routes that move an order on (answers, preview, edits, try again).
+Card #27 (the routes that move an order on):
+    POST /api/orders/{order_id}/answers  her answers → the preview (video) or the result (image)
+    POST /api/orders/{order_id}/preview  "yes, make it", or a change to the preview (video)
+    POST /api/orders/{order_id}/edits    a change to the finished result ("Change with AI")
+    POST /api/orders/{order_id}/retry    "Try again" after an error
 
 Every route is short: load, check, save, send work to the worker, answer.
 """
@@ -27,7 +31,7 @@ from app import order_flow, worker
 from app.config import settings
 from app.db import get_session
 from app.models import Order
-from app.schemas import OrderOut, order_out
+from app.schemas import AnswersIn, EditIn, OrderOut, PreviewIn, order_out
 from app.services import estimator, files
 from app.services.result_maker import PLACE_SHAPES
 
@@ -165,6 +169,102 @@ def upload_angle_photo(
     return order_out(session, order)
 
 
+# --- Card #27: moving the order on -------------------------------------------------------
+
+@router.post("/orders/{order_id}/answers", response_model=OrderOut, status_code=202)
+def send_answers(order_id: str, body: AnswersIn, session=Depends(get_session)):
+    """Her answers. Video → make the preview (+preview price). Image → make the image (+the rest)."""
+    order = load_order(session, order_id)
+    check_step(order, "answers")
+
+    unknown = unknown_question_ids(order, body.answers)
+    if unknown:
+        raise HTTPException(status_code=422, detail="Unknown questions: " + ", ".join(unknown))
+    order.answers = all_answers(order, body.answers)
+
+    # Images have no preview screen, so the rest of the price is taken now (D46, D69).
+    order.status = order_flow.after_answers(order)
+    if order.status == order_flow.MAKING_PREVIEW:
+        order.paid_credits = order.paid_credits + estimator.PRICE_LIST["preview"]
+        job = worker.preview_task
+    else:
+        order.paid_credits = order.paid_credits + estimator.rest_after_preview(order)
+        job = worker.make_result_task
+    session.add(order)
+    session.commit()
+
+    send_job(session, job, order)
+    session.refresh(order)
+    return order_out(session, order)
+
+
+@router.post("/orders/{order_id}/preview", response_model=OrderOut, status_code=202)
+def decide_preview(order_id: str, body: PreviewIn, session=Depends(get_session)):
+    """Video only. "Yes" → make the video (+the rest). A change → a new preview (+extra)."""
+    order = load_order(session, order_id)
+    check_step(order, "preview")
+    save_use_original(session, order, body.use_original)
+
+    if body.ok:
+        approve_newest_preview(session, order)
+        order.paid_credits = order.paid_credits + estimator.rest_after_preview(order)
+        order.status = order_flow.MAKING_RESULT
+        job = worker.make_result_task
+    else:
+        if body.changes is None or body.changes.strip() == "":
+            raise HTTPException(status_code=422, detail="Please type what you want to change.")
+        order.pending_changes = body.changes.strip()
+        order.paid_credits = order.paid_credits + estimator.PRICE_LIST["preview_change"]
+        order.status = order_flow.MAKING_PREVIEW
+        job = worker.preview_task
+    session.add(order)
+    session.commit()
+
+    send_job(session, job, order)
+    session.refresh(order)
+    return order_out(session, order)
+
+
+@router.post("/orders/{order_id}/edits", response_model=OrderOut, status_code=202)
+def edit_result(order_id: str, body: EditIn, session=Depends(get_session)):
+    """A change to the finished result ("Change with AI", D45). Makes the next version (+extra)."""
+    order = load_order(session, order_id)
+    check_step(order, "edits")
+    if body.changes.strip() == "":
+        raise HTTPException(status_code=422, detail="Please type what you want to change.")
+
+    order.pending_changes = body.changes.strip()
+    order.paid_credits = order.paid_credits + estimator.PRICE_LIST["edit"]
+    order.status = order_flow.MAKING_RESULT
+    session.add(order)
+    session.commit()
+
+    send_job(session, worker.make_result_task, order)
+    session.refresh(order)
+    return order_out(session, order)
+
+
+@router.post("/orders/{order_id}/retry", response_model=OrderOut, status_code=202)
+def try_again(order_id: str, session=Depends(get_session)):
+    """ "Try again" after an error. Runs the same job again; no credits are taken again.
+    Parts already made are reused (card #22), so it continues where it stopped."""
+    order = load_order(session, order_id)
+    if order.busy:
+        raise HTTPException(status_code=409, detail="We are still working on your order. Please wait a moment.")
+    if order.error is None:
+        raise HTTPException(status_code=409, detail="Nothing to try again.")
+
+    try:
+        worker.retry(session, order)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    except worker.WorkerNotRunning as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    session.refresh(order)
+    return order_out(session, order)
+
+
 # --- Small helpers for the routes ----------------------------------------------------------
 
 def load_order(session, order_id):
@@ -263,3 +363,54 @@ def is_photo_question(order, question_id):
         if question["id"] == question_id and question["type"] == "photo":
             return True
     return False
+
+
+def unknown_question_ids(order, answers):
+    """The answer ids that are not one of the director's questions, sorted."""
+    known_ids = []
+    for question in order.questions:
+        known_ids.append(question["id"])
+
+    unknown = []
+    for question_id in answers:
+        if question_id not in known_ids:
+            unknown.append(question_id)
+    return sorted(unknown)
+
+
+def all_answers(order, answers):
+    """An answer for EVERY question (Review Focus 3):
+    her answer if she gave one; for a photo question, the uploaded photo or "skipped";
+    otherwise the question's default (so she can skip any question)."""
+    result = {}
+    for question in order.questions:
+        question_id = question["id"]
+        if question_id in answers:
+            result[question_id] = answers[question_id]
+        elif question_id in order.answers:
+            result[question_id] = order.answers[question_id]      # her uploaded angle photo
+        elif question["type"] == "photo":
+            result[question_id] = "skipped"                       # D64: she can always skip
+        else:
+            result[question_id] = question.get("default")
+    return result
+
+
+def save_use_original(session, order, photo_ids):
+    """ "Use my original" (D65): for each of her photos, use the original if its id is in photo_ids."""
+    for photo in files.photo_rows(session, order.id):
+        upgraded = files.upgraded_copy_of(session, photo)
+        if upgraded is not None:
+            upgraded.use_original = photo.id in photo_ids
+            session.add(upgraded)
+    session.commit()
+
+
+def approve_newest_preview(session, order):
+    """Mark the newest preview as the one she said "yes" to. Every scene then looks at it first."""
+    previews = files.rows_of_kind(session, order.id, "preview_image")
+    if previews:
+        newest = previews[-1]
+        newest.approved = True
+        session.add(newest)
+        session.commit()

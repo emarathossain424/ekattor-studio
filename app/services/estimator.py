@@ -24,6 +24,7 @@ PRICE_LIST = {
     "director": 1,              # Next: the director reads her photo and writes questions
     "preview": 2,               # See preview: upgraded photos + plan + preview image (video only)
     "preview_change": 2,        # each change on the preview screen (extra, not in the total)
+    "edit": 2,                  # each "Change with AI" on the result (extra, not in the total, D45)
     "image": 10,                # the final image (image or image ad)
     "video_standard_5": 10,     # Standard video, 5 seconds
     "video_standard_8": 13,
