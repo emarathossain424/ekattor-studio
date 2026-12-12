@@ -12,7 +12,10 @@ unknown question type), Pydantic stops it at once with a ValidationError.
     question_list = QuestionList.model_validate(answer_from_ai)   # a dict → checked classes
     plan = Plan.model_validate(answer_from_ai)
 
-Cards #10 and #11 add the director's jobs: ask_questions, write_plan, and more.
+It also has check_questions() (card #10): the rules every question list
+must follow before Rina sees it.
+
+Card #11 adds the director's real AI jobs: ask_questions, write_plan, and more.
 """
 from typing import Literal
 
@@ -84,3 +87,57 @@ class Plan(BaseModel):
     shots: list[Shot] = []                                    # Pro video only
     texts: list[TextItem] = []                                # ads only: name, price, offer...
     music: bool                                               # no default: the AI must always say
+
+
+# --- The rules for a question list (spec 9.1) --------------------------------
+
+# How many questions the director must ask (D66). Later these can become settings.
+MIN_QUESTIONS = 5
+MAX_QUESTIONS = 6
+# How many chips a choice or multi question may have.
+MIN_OPTIONS = 2
+MAX_OPTIONS = 6
+
+
+def check_questions(questions, is_video):
+    """True if the question list follows every rule. False if any rule is broken.
+
+    The rules:
+      1. 5 or 6 questions
+      2. no empty question text
+      3. no repeated ids, and no repeated question texts
+      4. choice and multi have 2 to 6 options
+      5. every question except "photo" has a default
+      6. "photo" questions only for videos
+    """
+    # Rule 1
+    if len(questions) < MIN_QUESTIONS or len(questions) > MAX_QUESTIONS:
+        return False
+
+    seen_ids = []
+    seen_texts = []
+    for question in questions:
+        # Rule 2 (strip() removes spaces, so "   " counts as empty)
+        if question.text.strip() == "":
+            return False
+
+        # Rule 3
+        if question.id in seen_ids or question.text in seen_texts:
+            return False
+        seen_ids.append(question.id)
+        seen_texts.append(question.text)
+
+        # Rule 4
+        if question.type == "choice" or question.type == "multi":
+            if len(question.options) < MIN_OPTIONS or len(question.options) > MAX_OPTIONS:
+                return False
+
+        # Rule 5
+        if question.type != "photo" and question.default is None:
+            return False
+
+        # Rule 6
+        if question.type == "photo" and not is_video:
+            return False
+
+    return True
