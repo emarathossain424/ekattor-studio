@@ -91,7 +91,7 @@ Old files removed in Task 12: `app/jobs.py`, `app/services/template_store.py`, `
   - `PROJECT_DIR`, `PROMPTS_DIR`, `WORKFLOWS_DIR` as module constants
 - Produces: `tests/conftest.py` fixture `test_settings` (autouse): points `DATABASE_URL` to a temp SQLite file and `STORAGE_DIR` to `tmp_path`, forces fake engines.
 
-- [ ] **Step 1:** Add to `requirements.txt`: `sqlmodel`, `pydantic-settings`, `celery[redis]`, `httpx`, `pytest`. Run `.venv/bin/pip install -r requirements.txt`. Expected: installs with no error.
+- [ ] **Step 1:** Add to `requirements.txt`: `sqlmodel`, `pydantic-settings`, `celery[redis]`, `httpx`, `pytest`. Run `uv pip install -r requirements.txt --python .venv/bin/python` (this `.venv` was made with uv and has no pip). Expected: installs with no error.
 - [ ] **Step 2:** Run `brew install redis`. Expected: `redis-server --version` prints a version.
 - [ ] **Step 3: Write the failing test** `tests/test_config.py::test_defaults_are_fake_and_free`: assert `settings.DIRECTOR_ENGINE == "fake"`, `settings.IMAGE_ENGINE == "fake"`, `settings.VIDEO_ENGINE == "demo"`, `settings.CREDIT_VALUE_USD == 0.008`, `settings.VIDEO_WIDTH % 32 == 0 and settings.VIDEO_HEIGHT % 32 == 0`.
 - [ ] **Step 4:** Run `.venv/bin/pytest tests/test_config.py -v`. Expected: FAIL (no `settings`).

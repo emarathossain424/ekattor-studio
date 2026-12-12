@@ -1,17 +1,23 @@
+# The Python libraries this project needs.
+# Install them with:  uv pip install -r requirements.txt --python .venv/bin/python
+
 # Web API
 fastapi
 uvicorn
-python-multipart   # lets FastAPI read uploaded files
+python-multipart      # lets FastAPI read uploaded files
+
+# Settings and database
+pydantic-settings     # reads settings from the .env file
+sqlmodel              # Python classes that are also database tables (SQLite)
+
+# Background work
+celery[redis]         # runs slow work in the background; Redis keeps the waiting lines
+
+# Talking to other services (OpenRouter, ComfyUI)
+httpx
 
 # Images
 pillow
 
-# AI video (only needed for VIDEO_ENGINE=local)
-torch
-diffusers
-transformers
-accelerate
-sentencepiece
-protobuf
-imageio
-imageio-ffmpeg
+# Tests
+pytest
