@@ -4,7 +4,7 @@ models.py — the database tables.
 Each class with table=True is ONE table. Each field is ONE column.
 The same class is also a normal Python class, so you can write:
 
-    order = Order(output_type="image", description="...")
+    order = Order(output_type="image", category="perfume", place="facebook_post")
     order.status        # "asking"
 
 The full meaning of every field is in the design doc, section 7.1.
@@ -32,12 +32,20 @@ class Order(SQLModel, table=True):
 
     __tablename__ = "orders"             # the table's name in the database
 
-    # --- What the customer gave in step 1 ---------------------------
+    # --- Who and what -----------------------------------------------
     id: str = Field(default_factory=new_id, primary_key=True)
     owner_id: str | None = None          # for login later; empty for now
     output_type: str                     # "image", "image_ad", "video", "video_ad"
+    campaign_id: str | None = None       # same value for every order of one Campaign (D38)
+
+    # --- What the customer gave on the upload screen (D72) ----------
+    product_name: str | None = None      # optional, for example "Rose Attar"
+    description: str | None = None       # optional "Product description": price, size, offer...
+    category: str                        # from her shop, for example "perfume"
+    occasion: str = "regular"            # "regular" or a festival. Always "regular" for now (D73)
+    place: str                           # where she will use it, for example "reel" (D70)
     quality: str | None = None           # "standard" or "pro" (videos only)
-    description: str                     # the customer's 30-40 words
+    length_seconds: int | None = None    # 5, 8 or 10 (videos only, D67)
 
     # --- Where the order is now -------------------------------------
     status: str = "asking"               # see app/order_flow.py (card #5)
@@ -56,7 +64,8 @@ class Order(SQLModel, table=True):
 
     # --- Results and money --------------------------------------------
     current_version: int = 0             # 0 = no result yet
-    estimated_credits: int = 0           # shown to the customer in step 1
+    total_credits: int = 0               # the full price, shown once on the upload screen (D68)
+    paid_credits: int = 0                # credits counted so far: Next, preview, Generate, changes
     real_cost_usd: float = 0             # what OpenRouter (and later fal.ai) really charged
 
     # --- Times ------------------------------------------------------
