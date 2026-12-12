@@ -1,8 +1,73 @@
 {
-  "_note": "PLACEHOLDER. Card #19 replaces this file with the real LTX image-to-video workflow, exported from ComfyUI with 'Export (API)'. Keep the {{PLACEHOLDERS}}: text ones inside quotes, number ones without quotes.",
-  "1": {"class_type": "LoadImage", "inputs": {"image": "{{IMAGE}}"}},
-  "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{PROMPT}}"}},
-  "3": {"class_type": "LTXVImgToVideo", "inputs": {"width": {{WIDTH}}, "height": {{HEIGHT}}, "length": {{FRAMES}}}},
-  "4": {"class_type": "KSampler", "inputs": {"seed": {{SEED}}}},
-  "5": {"class_type": "VHS_VideoCombine", "inputs": {"format": "video/h264-mp4"}}
+  "_note": "LTX-Video 2B distilled 0.9.8, image to video (card #19). Only ComfyUI's built-in nodes. Placeholders: text ones inside quotes, number ones without quotes. Our code fills them in app/services/video_engines/comfyui.py (fill_workflow).",
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {"title": "The video model (LTX-Video 2B distilled)"},
+    "inputs": {"ckpt_name": "ltxv-2b-0.9.8-distilled.safetensors"}
+  },
+  "2": {
+    "class_type": "CLIPLoader",
+    "_meta": {"title": "The text reader (T5)"},
+    "inputs": {"clip_name": "t5xxl_fp8_e4m3fn_scaled.safetensors", "type": "ltxv", "device": "default"}
+  },
+  "3": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {"title": "The prompt: how the shot moves"},
+    "inputs": {"text": "{{PROMPT}}", "clip": ["2", 0]}
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {"title": "What we do not want"},
+    "inputs": {"text": "worst quality, blurry, jittery, distorted, warped product, changed label, text, watermark", "clip": ["2", 0]}
+  },
+  "5": {
+    "class_type": "LTXVConditioning",
+    "_meta": {"title": "Frame rate"},
+    "inputs": {"positive": ["3", 0], "negative": ["4", 0], "frame_rate": 24}
+  },
+  "6": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "The start picture"},
+    "inputs": {"image": "{{IMAGE}}"}
+  },
+  "7": {
+    "class_type": "LTXVImgToVideo",
+    "_meta": {"title": "Start the video from the picture"},
+    "inputs": {
+      "positive": ["5", 0], "negative": ["5", 1], "vae": ["1", 2], "image": ["6", 0],
+      "width": {{WIDTH}}, "height": {{HEIGHT}}, "length": {{FRAMES}}, "batch_size": 1, "strength": 1.0
+    }
+  },
+  "8": {
+    "class_type": "LTXVScheduler",
+    "_meta": {"title": "8 steps (the distilled model needs only a few)"},
+    "inputs": {"steps": 8, "max_shift": 2.05, "base_shift": 0.95, "stretch": true, "terminal": 0.1, "latent": ["7", 2]}
+  },
+  "9": {
+    "class_type": "KSamplerSelect",
+    "inputs": {"sampler_name": "euler"}
+  },
+  "10": {
+    "class_type": "SamplerCustom",
+    "_meta": {"title": "Make the frames"},
+    "inputs": {
+      "model": ["1", 0], "add_noise": true, "noise_seed": {{SEED}}, "cfg": 1.0,
+      "positive": ["7", 0], "negative": ["7", 1], "sampler": ["9", 0], "sigmas": ["8", 0],
+      "latent_image": ["7", 2]
+    }
+  },
+  "11": {
+    "class_type": "VAEDecode",
+    "_meta": {"title": "Numbers to pictures"},
+    "inputs": {"samples": ["10", 0], "vae": ["1", 2]}
+  },
+  "12": {
+    "class_type": "CreateVideo",
+    "inputs": {"images": ["11", 0], "fps": 24}
+  },
+  "13": {
+    "class_type": "SaveVideo",
+    "_meta": {"title": "Save as mp4"},
+    "inputs": {"video": ["12", 0], "filename_prefix": "ekattor/shot", "format": "auto"}
+  }
 }

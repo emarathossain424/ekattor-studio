@@ -12,12 +12,12 @@ import httpx
 import pytest
 from PIL import Image
 
-from app.config import settings
+from app.config import WORKFLOWS_DIR, settings
 from app.services import standard_video, video_editor, video_engines
 from app.services.director_shapes import TextItem
 from app.services.video_engines import comfyui
 from app.services.video_engines.base import VideoError
-from app.services.video_engines.comfyui import ComfyUIEngine
+from app.services.video_engines.comfyui import ComfyUIEngine, fill_workflow
 from app.services.video_engines.demo import DemoEngine
 
 
@@ -280,13 +280,29 @@ def test_comfyui_fills_placeholders(tmp_path, no_waiting):
     comfy_engine(fake).make_shot(make_picture(tmp_path / "s.png"), "slow push in", 4, 42,
                                  tmp_path / "shot.mp4", no_report)
 
+    # The node numbers are the ones in the real workflow file (card #19).
     workflow = fake.workflow
-    assert workflow["2"]["inputs"]["text"] == "slow push in"
-    assert workflow["1"]["inputs"]["image"] == "start_1.png"      # the name ComfyUI gave the upload
-    assert workflow["4"]["inputs"]["seed"] == 42
-    assert workflow["3"]["inputs"]["length"] == 97                # 4 s → 97 frames (8 × 12 + 1)
-    assert workflow["3"]["inputs"]["width"] == settings.VIDEO_WIDTH
-    assert workflow["3"]["inputs"]["height"] == settings.VIDEO_HEIGHT
+    assert workflow["3"]["inputs"]["text"] == "slow push in"      # the prompt
+    assert workflow["6"]["inputs"]["image"] == "start_1.png"      # the name ComfyUI gave the upload
+    assert workflow["10"]["inputs"]["noise_seed"] == 42
+    assert workflow["7"]["inputs"]["length"] == 97                # 4 s → 97 frames (8 × 12 + 1)
+    assert workflow["7"]["inputs"]["width"] == settings.VIDEO_WIDTH
+    assert workflow["7"]["inputs"]["height"] == settings.VIDEO_HEIGHT
+
+
+def test_real_workflow_file_has_every_placeholder_and_only_known_nodes():
+    """Card #19: the real workflow file. Every placeholder is there exactly once, and it
+    uses only ComfyUI's built-in nodes (no extra node pack to install)."""
+    text = (WORKFLOWS_DIR / settings.COMFYUI_WORKFLOW).read_text()
+    for placeholder in ['"{{PROMPT}}"', '"{{IMAGE}}"', "{{SEED}}", "{{FRAMES}}", "{{WIDTH}}", "{{HEIGHT}}"]:
+        assert text.count(placeholder) == 1, placeholder
+
+    workflow = fill_workflow("slow push in", "start_1.png", 7, 4)
+    built_in_nodes = ["CheckpointLoaderSimple", "CLIPLoader", "CLIPTextEncode", "LTXVConditioning",
+                      "LoadImage", "LTXVImgToVideo", "LTXVScheduler", "KSamplerSelect", "SamplerCustom",
+                      "VAEDecode", "CreateVideo", "SaveVideo"]
+    for node in workflow.values():
+        assert node["class_type"] in built_in_nodes
 
 
 def test_comfyui_saves_the_video_and_returns_the_cost(tmp_path, no_waiting):
@@ -321,7 +337,7 @@ def test_prompt_with_quotes_keeps_the_workflow_valid(tmp_path, no_waiting):
     fake = FakeComfyUI()
     prompt = 'light moves on the "gold" cap'
     comfy_engine(fake).make_shot(make_picture(tmp_path / "s.png"), prompt, 4, 1, tmp_path / "shot.mp4", no_report)
-    assert fake.workflow["2"]["inputs"]["text"] == prompt
+    assert fake.workflow["3"]["inputs"]["text"] == prompt          # node 3 = the prompt
 
 
 def test_comfyui_error_gives_simple_error(tmp_path, no_waiting):
