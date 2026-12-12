@@ -7,7 +7,12 @@ The same class is also a normal Python class, so you can write:
     order = Order(output_type="image", category="perfume", place="facebook_post")
     order.status        # "asking"
 
-The full meaning of every field is in the design doc, section 7.1.
+There are 3 tables:
+    Order        one customer order               (table "orders")
+    File         one photo or result file         (table "files")
+    VersionFile  which files each version uses    (table "version_files")
+
+The full meaning of every field is in the design doc, sections 7.1 and 7.2.
 """
 import uuid
 from datetime import datetime, timezone
@@ -77,3 +82,61 @@ class Order(SQLModel, table=True):
         self.step_text = step_text
         self.progress = progress
         self.updated_at = now()
+
+
+class File(SQLModel, table=True):
+    """One file of an order: her photo, an upgraded photo, a preview, a scene,
+    a shot, or a finished result. The file itself is on disk; this row says
+    where it is and how it was made."""
+
+    __tablename__ = "files"
+
+    # id is a number the database gives: 1, 2, 3...
+    # (None at first, then filled in when the row is saved.)
+    id: int | None = Field(default=None, primary_key=True)
+
+    # A foreign key: order_id must be the id of a row in the "orders" table.
+    # index=True makes "all files of this order" fast to find.
+    order_id: str = Field(foreign_key="orders.id", index=True)
+
+    # What kind of file this is:
+    #   "photo"          her photo
+    #   "upgraded_photo" her photo, cleaned and sharpened by AI (video only)
+    #   "preview_image"  the preview she checks before Generate (video only)
+    #   "scene_image"    a scene picture for a Standard video
+    #   "start_image"    the first picture of a Pro video shot
+    #   "shot"           one short video clip
+    #   "result"         the finished image or video
+    kind: str
+    path: str                            # where the file is, for example "storage/orders/a1b2c3d4/photo_1.png"
+
+    approved: bool = False               # True for the preview image she said "yes" to
+    use_original: bool = False           # for "upgraded_photo": True when she tapped "Use my original" (D65)
+
+    # For "upgraded_photo": the id of the "photo" it was made from.
+    # Another foreign key, this time to the same "files" table.
+    source_id: int | None = Field(default=None, foreign_key="files.id")
+
+    note: str | None = None              # for example the change text that made this file
+    # A short code made from HOW the file was made (prompt, seconds, seed, picture).
+    # Same fingerprint = same file, so we can reuse it instead of paying again (card #14).
+    fingerprint: str | None = Field(default=None, index=True)
+    cost_usd: float = 0                  # what it really cost to make this file
+
+
+class VersionFile(SQLModel, table=True):
+    """Which files one result version uses. One row = one link.
+
+    Example: version 1 and version 2 both use shot file 7 (only the text changed):
+        order_id   version  file_id
+        a1b2c3d4   1        7
+        a1b2c3d4   2        7
+    The shot is saved once, but linked twice.
+    """
+
+    __tablename__ = "version_files"
+
+    # The 3 fields TOGETHER are the primary key, so the same link cannot be saved twice.
+    order_id: str = Field(foreign_key="orders.id", primary_key=True)
+    version: int = Field(primary_key=True)
+    file_id: int = Field(foreign_key="files.id", primary_key=True)
