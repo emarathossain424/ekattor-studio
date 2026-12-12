@@ -92,12 +92,21 @@ def find_reusable(session, order_id, code):
     return None
 
 
+def rows_of_kind(session, order_id, kind):
+    """All files of one kind for this order (for example "preview_image"), oldest first."""
+    query = select(File).where(File.order_id == order_id).where(File.kind == kind).order_by(File.id)
+    return session.exec(query).all()
+
+
+def photo_rows(session, order_id):
+    """Her photos (kind "photo") as rows of the files table, first one first."""
+    return rows_of_kind(session, order_id, "photo")
+
+
 def photos_for(session, order_id):
     """Her photos (kind "photo"), first one first, as Paths."""
-    query = select(File).where(File.order_id == order_id).where(File.kind == "photo").order_by(File.id)
-    rows = session.exec(query).all()
     paths = []
-    for row in rows:
+    for row in photo_rows(session, order_id):
         paths.append(Path(row.path))
     return paths
 
@@ -117,9 +126,7 @@ def reference_images(session, order):
     if preview is not None:
         references.append(Path(preview.path))
 
-    query = select(File).where(File.order_id == order.id).where(File.kind == "photo").order_by(File.id)
-    photos = session.exec(query).all()
-    for photo in photos:
+    for photo in photo_rows(session, order.id):
         upgraded = upgraded_copy_of(session, photo)
         if upgraded is None or upgraded.use_original:
             references.append(Path(photo.path))
