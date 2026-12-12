@@ -6,6 +6,7 @@ Run:  .venv/bin/pytest tests/test_video.py -v
 The demo engine uses the REAL FFmpeg program on this Mac. It is free and takes about 1 second.
 """
 import json
+import re
 import subprocess
 
 import httpx
@@ -230,6 +231,7 @@ class FakeComfyUI:
         self.history_calls = 0
         self.workflow = None                        # the filled workflow it received
         self.uploaded = False
+        self.uploaded_names = []                    # the file names it received, in order
 
     def handle(self, request):
         path = request.url.path
@@ -237,7 +239,10 @@ class FakeComfyUI:
             return httpx.Response(200, json={"system": {"os": "darwin"}})
         if path == "/upload/image":
             self.uploaded = True
-            return httpx.Response(200, json={"name": "start_1.png", "subfolder": "", "type": "input"})
+            # Like the real ComfyUI: answer with the name of the file it got.
+            name = re.search(rb'filename="([^"]+)"', request.content).group(1).decode()
+            self.uploaded_names.append(name)
+            return httpx.Response(200, json={"name": name, "subfolder": "", "type": "input"})
         if path == "/prompt":
             self.workflow = json.loads(request.content)["prompt"]
             return httpx.Response(200, json={"prompt_id": "abc123"})
@@ -283,7 +288,9 @@ def test_comfyui_fills_placeholders(tmp_path, no_waiting):
     # The node numbers are the ones in the real workflow file (card #19).
     workflow = fake.workflow
     assert workflow["3"]["inputs"]["text"] == "slow push in"      # the prompt
-    assert workflow["6"]["inputs"]["image"] == "start_1.png"      # the name ComfyUI gave the upload
+    assert workflow["6"]["inputs"]["image"] == "s.png"            # the start picture
+    assert workflow["16"]["inputs"]["image"] == "shot_end.png"    # the zoomed end picture (card #36)
+    assert fake.uploaded_names == ["s.png", "shot_end.png"]
     assert workflow["10"]["inputs"]["noise_seed"] == 42
     assert workflow["7"]["inputs"]["length"] == 97                # 4 s → 97 frames (8 × 12 + 1)
     assert workflow["7"]["inputs"]["width"] == settings.VIDEO_WIDTH
@@ -294,13 +301,13 @@ def test_real_workflow_file_has_every_placeholder_and_only_known_nodes():
     """Card #19: the real workflow file. Every placeholder is there exactly once, and it
     uses only ComfyUI's built-in nodes (no extra node pack to install)."""
     text = (WORKFLOWS_DIR / settings.COMFYUI_WORKFLOW).read_text()
-    for placeholder in ['"{{PROMPT}}"', '"{{IMAGE}}"', "{{SEED}}", "{{FRAMES}}", "{{WIDTH}}", "{{HEIGHT}}"]:
+    for placeholder in ['"{{PROMPT}}"', '"{{IMAGE}}"', '"{{END_IMAGE}}"', "{{SEED}}", "{{FRAMES}}", "{{WIDTH}}", "{{HEIGHT}}"]:
         assert text.count(placeholder) == 1, placeholder
 
-    workflow = fill_workflow("slow push in", "start_1.png", 7, 4)
+    workflow = fill_workflow("slow push in", "start_1.png", "start_1_end.png", 7, 4)
     built_in_nodes = ["CheckpointLoaderSimple", "CLIPLoader", "CLIPTextEncode", "LTXVConditioning",
                       "LoadImage", "LTXVImgToVideo", "LTXVScheduler", "KSamplerSelect", "SamplerCustom",
-                      "VAEDecode", "CreateVideo", "SaveVideo"]
+                      "VAEDecode", "CreateVideo", "SaveVideo", "LTXVAddGuide", "LTXVCropGuides"]
     for node in workflow.values():
         assert node["class_type"] in built_in_nodes
 
@@ -379,3 +386,19 @@ def test_frames_for_ltx():
 
 def test_get_engine_comfyui():
     assert isinstance(video_engines.get_engine("comfyui"), ComfyUIEngine)
+
+
+def test_end_picture_is_a_zoomed_copy(tmp_path):
+    """Card #36: the last frame is the start picture, 15% closer. Same size, so the
+    product is pinned at the start and the end, and the camera must push in between."""
+    start = tmp_path / "start.png"
+    picture = Image.new("RGB", (448, 768), "white")
+    picture.paste((255, 0, 0), (0, 0, 20, 768))                 # a red stripe on the left edge
+    picture.save(start)
+    end = tmp_path / "end.png"
+
+    comfyui.make_end_picture(start, end)
+
+    with Image.open(end) as zoomed:
+        assert zoomed.size == (448, 768)
+        assert zoomed.getpixel((5, 384)) == (255, 255, 255)     # the edge stripe was cut off

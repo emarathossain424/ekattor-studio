@@ -6,7 +6,8 @@ saved as JSON). It runs as a small web server on this Mac, at settings.COMFYUI_U
 Our Python does not run the AI itself. It only talks to ComfyUI over HTTP:
 
     1. GET  /system_stats           is ComfyUI running?
-    2. POST /upload/image           send the start picture
+    2. POST /upload/image           send the start picture, and the END picture:
+                                    the same picture, 15% closer (card #36)
     3. (here)                       fill the workflow's {{PLACEHOLDERS}}
     4. POST /prompt                 start the job → a prompt_id
     5. GET  /history/<prompt_id>    ask every 3 seconds: is it done?
@@ -14,7 +15,7 @@ Our Python does not run the AI itself. It only talks to ComfyUI over HTTP:
 
 The workflow file (workflows/<settings.COMFYUI_WORKFLOW>) is made by the owner
 in ComfyUI's editor, with "Export (API)" (card #19). It has these placeholders:
-    "{{PROMPT}}" and "{{IMAGE}}"       text, written WITH quotes
+    "{{PROMPT}}" "{{IMAGE}}" "{{END_IMAGE}}"   text, written WITH quotes
     {{SEED}} {{FRAMES}} {{WIDTH}} {{HEIGHT}}   numbers, written WITHOUT quotes
 
 Use it with:  VIDEO_ENGINE=comfyui   (ComfyUI must be running).
@@ -23,6 +24,7 @@ import json
 import time
 
 import httpx
+from PIL import Image
 
 from app.config import WORKFLOWS_DIR, settings
 from app.services.video_engines.base import VideoError
@@ -37,6 +39,11 @@ SHOT_TIME_LIMIT = 15 * 60
 REQUEST_TIMEOUT = 60
 
 NOT_RUNNING = "Video maker is not running. Start ComfyUI, then try again."
+
+# The last frame of every shot is the start picture, this much closer (card #36).
+# The product is pinned at the start AND the end, so it cannot turn or change shape;
+# the camera slowly pushes in between. 1.15 = 15% closer.
+END_ZOOM = 1.15
 
 
 class ComfyUIEngine:
@@ -60,7 +67,10 @@ class ComfyUIEngine:
         try:
             self.check_running(client)
             image_name = self.upload_picture(client, start_image)
-            workflow = fill_workflow(prompt, image_name, seed, seconds)
+            end_picture = out_path.with_name(out_path.stem + "_end.png")    # shot_1.mp4 → shot_1_end.png
+            make_end_picture(start_image, end_picture)
+            end_image_name = self.upload_picture(client, end_picture)
+            workflow = fill_workflow(prompt, image_name, end_image_name, seed, seconds)
             prompt_id = self.queue(client, workflow)
             report("Making the AI video", 20)
             video_file = self.wait_until_done(client, prompt_id)
@@ -83,10 +93,10 @@ class ComfyUIEngine:
         if response.status_code != 200:
             raise VideoError(NOT_RUNNING)
 
-    def upload_picture(self, client, start_image):
-        """Step 2: send the start picture. Return the name ComfyUI gave it."""
-        with open(start_image, "rb") as picture_file:
-            files = {"image": (start_image.name, picture_file, "image/png")}
+    def upload_picture(self, client, picture_path):
+        """Step 2: send one picture. Return the name ComfyUI gave it."""
+        with open(picture_path, "rb") as picture_file:
+            files = {"image": (picture_path.name, picture_file, "image/png")}
             response = client.post(settings.COMFYUI_URL + "/upload/image", files=files,
                                    data={"overwrite": "true"}, timeout=REQUEST_TIMEOUT)
         if response.status_code != 200:
@@ -142,7 +152,26 @@ def frames_for(seconds):
     return groups_of_8 * 8 + 1
 
 
-def fill_workflow(prompt, image_name, seed, seconds):
+def make_end_picture(start_image, out_path):
+    """Save the start picture END_ZOOM times closer, at the same size (card #36).
+
+    Cut the middle part out, then make it as big as the start picture again:
+        448 × 768  →  cut the middle 390 × 668  →  stretch back to 448 × 768
+    """
+    with Image.open(start_image) as picture:
+        picture = picture.convert("RGB")
+        width, height = picture.size
+        cut_width = round(width / END_ZOOM)
+        cut_height = round(height / END_ZOOM)
+        left = (width - cut_width) // 2
+        top = (height - cut_height) // 2
+        middle = picture.crop((left, top, left + cut_width, top + cut_height))
+        closer = middle.resize((width, height), Image.LANCZOS)    # LANCZOS: a sharp way to resize
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    closer.save(out_path, "PNG")
+
+
+def fill_workflow(prompt, image_name, end_image_name, seed, seconds):
     """Read the workflow file, put our values into its {{PLACEHOLDERS}}, return it as a dict."""
     path = WORKFLOWS_DIR / settings.COMFYUI_WORKFLOW
     if not path.exists():
@@ -153,6 +182,7 @@ def fill_workflow(prompt, image_name, seed, seconds):
     # Example: light on the "gold" cap  →  "light on the \"gold\" cap"
     text = text.replace('"{{PROMPT}}"', json.dumps(prompt))
     text = text.replace('"{{IMAGE}}"', json.dumps(image_name))
+    text = text.replace('"{{END_IMAGE}}"', json.dumps(end_image_name))
 
     # Number values: no quotes.
     text = text.replace("{{SEED}}", str(seed))

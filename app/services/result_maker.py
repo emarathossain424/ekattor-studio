@@ -47,11 +47,15 @@ PLACE_SHAPES = {
 VIDEO_SHAPE = "9:16"
 
 # Card #35: the first real Pro video showed a hand lifting the bottle cap.
+# Card #36: then the bottle turned and its pattern changed; "facing the camera" and
+# "exactly the same" were added (the main fix for that is in the workflow: the last
+# frame is pinned to the real picture, see video_engines/comfyui.py, END_ZOOM).
 # Every shot prompt ends with this sentence, whatever the director wrote.
 # It says only what we WANT. "Hands" is in the workflow's "no" list instead
 # (workflows/ltx_image_to_video.json, node 4), because a video model often
 # misses the word "no" and draws the hands anyway.
-STILL_PRODUCT = ("The product stands alone, closed and completely still in the center. "
+STILL_PRODUCT = ("The product stands alone, closed, fixed in place and facing the camera the whole time. "
+                 "Its shape, colours and label stay sharp and exactly the same. "
                  "Only the camera and the light move.")
 
 

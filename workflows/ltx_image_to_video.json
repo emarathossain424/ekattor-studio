@@ -1,5 +1,5 @@
 {
-  "_note": "LTX-Video 2B distilled 0.9.8, image to video (card #19). Only ComfyUI's built-in nodes. Placeholders: text ones inside quotes, number ones without quotes. Our code fills them in app/services/video_engines/comfyui.py (fill_workflow).",
+  "_note": "LTX-Video 2B distilled 0.9.8, image to video (card #19). The last frame is pinned to a 15% closer copy of the start picture, so the product cannot turn or change (card #36). Only ComfyUI's built-in nodes. Placeholders: text ones inside quotes, number ones without quotes. Our code fills them in app/services/video_engines/comfyui.py (fill_workflow).",
   "1": {
     "class_type": "CheckpointLoaderSimple",
     "_meta": {"title": "The video model (LTX-Video 2B distilled)"},
@@ -18,7 +18,7 @@
   "4": {
     "class_type": "CLIPTextEncode",
     "_meta": {"title": "What we do not want"},
-    "inputs": {"text": "worst quality, blurry, jittery, distorted, warped product, changed label, text, watermark, hand, hands, fingers, arm, person, people, holding the product, touching the product, opening the cap, removing the cap, cap moving, lid moving, pouring", "clip": ["2", 0]}
+    "inputs": {"text": "worst quality, blurry, jittery, distorted, warped product, changed label, text, watermark, hand, hands, fingers, arm, person, people, holding the product, touching the product, opening the cap, removing the cap, cap moving, lid moving, pouring, rotating, spinning, turning, product rotation, changing pattern, morphing glass, warping label, flickering", "clip": ["2", 0]}
   },
   "5": {
     "class_type": "LTXVConditioning",
@@ -41,7 +41,7 @@
   "8": {
     "class_type": "LTXVScheduler",
     "_meta": {"title": "8 steps (the distilled model needs only a few)"},
-    "inputs": {"steps": 8, "max_shift": 2.05, "base_shift": 0.95, "stretch": true, "terminal": 0.1, "latent": ["7", 2]}
+    "inputs": {"steps": 8, "max_shift": 2.05, "base_shift": 0.95, "stretch": true, "terminal": 0.1, "latent": ["14", 2]}
   },
   "9": {
     "class_type": "KSamplerSelect",
@@ -52,14 +52,14 @@
     "_meta": {"title": "Make the frames"},
     "inputs": {
       "model": ["1", 0], "add_noise": true, "noise_seed": {{SEED}}, "cfg": 1.0,
-      "positive": ["7", 0], "negative": ["7", 1], "sampler": ["9", 0], "sigmas": ["8", 0],
-      "latent_image": ["7", 2]
+      "positive": ["14", 0], "negative": ["14", 1], "sampler": ["9", 0], "sigmas": ["8", 0],
+      "latent_image": ["14", 2]
     }
   },
   "11": {
     "class_type": "VAEDecode",
     "_meta": {"title": "Numbers to pictures"},
-    "inputs": {"samples": ["10", 0], "vae": ["1", 2]}
+    "inputs": {"samples": ["15", 2], "vae": ["1", 2]}
   },
   "12": {
     "class_type": "CreateVideo",
@@ -69,5 +69,21 @@
     "class_type": "SaveVideo",
     "_meta": {"title": "Save as mp4"},
     "inputs": {"video": ["12", 0], "filename_prefix": "ekattor/shot", "format": "auto"}
+  },
+  "14": {
+    "class_type": "LTXVAddGuide",
+    "_meta": {"title": "The LAST frame is the real picture too"},
+    "inputs": {"positive": ["7", 0], "negative": ["7", 1], "vae": ["1", 2], "latent": ["7", 2],
+               "image": ["16", 0], "frame_idx": -1, "strength": 1.0}
+  },
+  "15": {
+    "class_type": "LTXVCropGuides",
+    "_meta": {"title": "Remove the guide frame again"},
+    "inputs": {"positive": ["14", 0], "negative": ["14", 1], "latent": ["10", 0]}
+  },
+  "16": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "The end picture: the start picture, 15% closer (made by our code)"},
+    "inputs": {"image": "{{END_IMAGE}}"}
   }
 }
