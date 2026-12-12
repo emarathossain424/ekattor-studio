@@ -1,5 +1,5 @@
 """
-result_maker.py — makes the video preview (card #20), and later the final results (cards #21, #22).
+result_maker.py — makes the video preview (card #20) and the final results (cards #21, #22).
 
 It is where the services work together. It calls the image maker, the director
 and the file helpers, saves every file in the files table, and adds every real
@@ -14,12 +14,19 @@ THE PREVIEW (video only, D46, D65)
   3. write the preview prompt        (the director)
   4. make 1 preview image            (the image maker, in the shape of her place)
 She then sees: each photo before and after the upgrade, the plan, and the preview.
+
+THE RESULT (card #21: images; card #22: videos)
+    version = make_result(session, order)      # 1, then 2, 3... after each edit
+Every version is a new result file. Parts made the same way before (same
+fingerprint) are reused, so a text-only edit costs no AI at all.
 """
+import shutil
 from pathlib import Path
 
 from app import order_flow
 from app.config import settings
-from app.services import director, files, image_maker
+from app.models import VersionFile
+from app.services import director, files, image_maker, text_drawer
 from app.services.director_shapes import Plan
 
 # The picture shape for each place she can pick (D70).
@@ -113,3 +120,71 @@ def make_preview_image(session, order, prompt, references, changes):
     order.real_cost_usd = order.real_cost_usd + cost
     return files.add_file(session, order.id, "preview_image", out_path,
                           fingerprint=code, cost_usd=cost, note=changes)
+
+
+# --- The final result -------------------------------------------------------------
+
+def make_result(session, order):
+    """Make the next version of the result from order.plan. Return the new version number."""
+    if order.plan is None:
+        raise ValueError("The order has no plan yet. The director writes it first.")
+
+    if order_flow.is_video(order):
+        raise NotImplementedError("Video results are built in card #22.")
+    return make_image_result(session, order)
+
+
+def make_image_result(session, order):
+    """Image and image ad: 1 AI picture (or the reused one), then the text on top for an ad."""
+    plan = Plan.model_validate(order.plan)
+    version = order.current_version + 1
+    folder = files.order_dir(order.id)
+
+    # 1. The AI picture. Reused if it was made the same way before (for example a price-only edit).
+    order.set_progress("Making your image", 30)
+    picture = make_picture(session, order, plan.pictures[0].prompt, aspect_for(order.place))
+
+    # 2. The result file: the picture with the text on top (ads), or a plain copy.
+    order.set_progress("Adding the finishing touches", 80)
+    result_path = folder / f"result_v{version}.png"
+    if order.output_type == "image_ad" and plan.texts:
+        text_drawer.draw_texts(Path(picture.path), plan.texts, result_path)
+    else:
+        shutil.copy(picture.path, result_path)
+    result = files.add_file(session, order.id, "result", result_path)
+
+    # 3. Remember which files this version uses (card #4), and save.
+    link_to_version(session, order.id, version, [picture, result])
+    order.current_version = version
+    order.set_progress("Your image is ready", 100)
+    session.add(order)
+    session.commit()
+    return version
+
+
+def make_picture(session, order, prompt, shape):
+    """One AI picture for the result (kind "scene_image"), or the same one made before.
+
+    The fingerprint holds everything that decides how the picture looks: the model,
+    the prompt, the shape, and the pictures it looks at. Texts are NOT in it, because
+    our code draws them on top later. So a text-only edit reuses this picture.
+    """
+    references = files.reference_images(session, order)
+    code = files.fingerprint(["picture", settings.IMAGE_MODEL, prompt, shape] + references)
+
+    reusable = files.find_reusable(session, order.id, code)
+    if reusable is not None:
+        return reusable
+
+    number = len(files.rows_of_kind(session, order.id, "scene_image")) + 1
+    out_path = files.order_dir(order.id) / f"picture_{number}.png"
+    cost = image_maker.make_image(prompt, references, out_path, aspect_ratio=shape)
+    order.real_cost_usd = order.real_cost_usd + cost
+    return files.add_file(session, order.id, "scene_image", out_path, fingerprint=code, cost_usd=cost)
+
+
+def link_to_version(session, order_id, version, file_rows):
+    """Save one version_files row per file: "this version uses this file"."""
+    for row in file_rows:
+        session.add(VersionFile(order_id=order_id, version=version, file_id=row.id))
+    session.commit()

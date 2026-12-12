@@ -13,8 +13,8 @@ from PIL import Image
 from sqlmodel import select
 
 from app.db import new_session
-from app.models import File, Order
-from app.services import files, image_maker, result_maker
+from app.models import File, Order, VersionFile
+from app.services import fake_ai, files, image_maker, result_maker
 
 
 def make_video_order_with_photos(session, photo_count=2, place="reel"):
@@ -158,3 +158,118 @@ def test_aspect_for_each_place():
     assert result_maker.aspect_for("instagram_post") == "4:5"
     assert result_maker.aspect_for("cover") == "16:9"
     assert result_maker.aspect_for("something_new") == "1:1"   # unknown → square
+
+
+# --- Card #21: the final image (image and image ad) ---------------------------------
+
+def make_image_order_with_photo(session, output_type="image_ad", place="facebook_post"):
+    """A small helper: a saved image order with her photo and a plan (no plan screen for images)."""
+    order = Order(output_type=output_type, category="perfume", place=place, product_name="Rose Attar")
+    session.add(order)
+    session.commit()
+
+    path = files.order_dir(order.id) / "photo_1.png"
+    Image.new("RGB", (600, 600), "white").save(path)
+    files.add_file(session, order.id, "photo", path)
+
+    plan, cost = fake_ai.write_plan(order, photos=[path])
+    order.plan = plan.model_dump()
+    session.add(order)
+    session.commit()
+    return order
+
+
+def version_file_ids(session, order_id, version):
+    """A small helper: the file ids linked to one version."""
+    query = select(VersionFile).where(VersionFile.order_id == order_id).where(VersionFile.version == version)
+    ids = []
+    for row in session.exec(query).all():
+        ids.append(row.file_id)
+    return sorted(ids)
+
+
+def test_image_ad_result_is_png_version_1():
+    with new_session() as session:
+        order = make_image_order_with_photo(session, "image_ad")
+
+        version = result_maker.make_result(session, order)
+
+        assert version == 1
+        assert order.current_version == 1
+        results = rows_of_kind(session, order.id, "result")
+        assert len(results) == 1
+        result_picture = Image.open(results[0].path)
+        assert result_picture.format == "PNG"
+        assert result_picture.size == (768, 768)              # Facebook post → square
+        # The text (product name) is drawn at the bottom: dark band, not the white photo.
+        assert result_picture.convert("RGB").getpixel((384, 660)) != (255, 255, 255)
+
+
+def test_plain_image_has_no_text():
+    with new_session() as session:
+        order = make_image_order_with_photo(session, "image")
+        result_maker.make_result(session, order)
+        result = rows_of_kind(session, order.id, "result")[0]
+        picture = rows_of_kind(session, order.id, "scene_image")[0]
+        assert Image.open(result.path).tobytes() == Image.open(picture.path).tobytes()   # the same picture
+
+
+def test_each_version_links_its_files():
+    with new_session() as session:
+        order = make_image_order_with_photo(session)
+        result_maker.make_result(session, order)
+        picture = rows_of_kind(session, order.id, "scene_image")[0]
+        result = rows_of_kind(session, order.id, "result")[0]
+        assert version_file_ids(session, order.id, 1) == sorted([picture.id, result.id])
+
+
+def test_text_only_change_reuses_the_picture(monkeypatch):
+    """ "Make the price bigger": version 2 has new text, but the SAME AI picture. No AI cost."""
+    calls = []
+
+    def counting_make_image(prompt, references, out_path, aspect_ratio="9:16"):
+        calls.append(prompt)
+        Image.new("RGB", (768, 768), "white").save(out_path)
+        return 0.034
+
+    monkeypatch.setattr(image_maker, "make_image", counting_make_image)
+
+    with new_session() as session:
+        order = make_image_order_with_photo(session, "image_ad")
+        result_maker.make_result(session, order)
+        cost_after_version_1 = order.real_cost_usd
+
+        new_plan, cost = fake_ai.apply_changes(order, result_maker.Plan.model_validate(order.plan),
+                                               "make the price bigger", photos=[])
+        order.plan = new_plan.model_dump()
+        version = result_maker.make_result(session, order)
+
+        assert version == 2
+        assert len(calls) == 1                                 # the picture was made only once
+        assert order.real_cost_usd == cost_after_version_1     # version 2 cost nothing
+        picture = rows_of_kind(session, order.id, "scene_image")[0]
+        assert picture.id in version_file_ids(session, order.id, 1)
+        assert picture.id in version_file_ids(session, order.id, 2)
+        assert len(rows_of_kind(session, order.id, "result")) == 2    # but 2 different results
+
+
+def test_prompt_change_makes_a_new_picture():
+    with new_session() as session:
+        order = make_image_order_with_photo(session, "image")
+        result_maker.make_result(session, order)
+
+        new_plan, cost = fake_ai.apply_changes(order, result_maker.Plan.model_validate(order.plan),
+                                               "use roses instead", photos=[])
+        order.plan = new_plan.model_dump()
+        result_maker.make_result(session, order)
+
+        assert len(rows_of_kind(session, order.id, "scene_image")) == 2
+
+
+def test_result_needs_a_plan():
+    with new_session() as session:
+        order = Order(output_type="image", category="perfume", place="facebook_post")
+        session.add(order)
+        session.commit()
+        with pytest.raises(ValueError):
+            result_maker.make_result(session, order)
