@@ -11,6 +11,9 @@ Card #25:
 Card #26:
     POST /api/orders                     a new order: her photo and her choices
     POST /api/orders/{order_id}/photos   the angle photo the director asked for (D64)
+Card #33: POST /api/orders with tool "campaign" and several places makes one order per
+place (see app/services/campaign.py). GET /api/campaigns/{id} is in routes/campaigns.py.
+
 Card #27 (the routes that move an order on):
     POST /api/orders/{order_id}/answers  her answers → the preview (video) or the result (image)
     POST /api/orders/{order_id}/preview  "yes, make it", or a change to the preview (video)
@@ -32,7 +35,7 @@ from app.config import settings
 from app.db import get_session
 from app.models import Order
 from app.schemas import AnswersIn, EditIn, OrderOut, PreviewIn, order_out
-from app.services import estimator, files
+from app.services import campaign, estimator, files
 from app.services.result_maker import PLACE_SHAPES
 
 # All routes here start with /api.
@@ -47,7 +50,7 @@ MAX_PHOTO_BYTES = 15 * 1024 * 1024                  # 15 MB
 BAD_PHOTO = "Please upload a photo (PNG, JPG or WEBP, up to 15 MB)."
 
 # --- Order rules (D67, D70, D72, plan Global Constraints) ---
-TOOLS = ["image", "video"]                          # "campaign" comes in card #33
+TOOLS = ["image", "video", "campaign"]              # campaign: card #33
 VIDEO_ONLY_PLACES = ["reel", "tiktok"]
 IMAGE_ONLY_PLACES = ["cover", "google_ad"]
 AD_PLACES = ["meta_ad", "google_ad"]                # an ad place makes an ad (D12)
@@ -111,6 +114,7 @@ def create_order(
     tool: str = Form(""),
     category: str = Form(""),
     place: str = Form(""),
+    places: str = Form(""),                 # Campaign only: "facebook_post,reel" (card #33)
     product_name: str | None = Form(None),
     description: str | None = Form(None),
     occasion: str = Form("regular"),
@@ -118,12 +122,26 @@ def create_order(
     length_seconds: int | None = Form(None),
     session=Depends(get_session),
 ):
-    """A new order from the upload screen. Answers 202 at once; the questions come in the background."""
+    """A new order from the upload screen. Answers 202 at once; the questions come in the background.
+
+    A Campaign makes one order per place and answers with the LEAD order (card #33).
+    """
     # 1. Check everything BEFORE saving anything.
     photo_bytes = read_photo(photo)
-    problem = check_choices(tool, category, place, product_name, description, quality, length_seconds)
+    if tool == "campaign":
+        problem = check_campaign_choices(category, place, places, product_name, description,
+                                         quality, length_seconds)
+    elif places != "":
+        problem = '"places" is only for a Campaign.'
+    else:
+        problem = check_choices(tool, category, place, product_name, description, quality, length_seconds)
     if problem is not None:
         raise HTTPException(status_code=422, detail=problem)
+
+    if tool == "campaign":
+        lead = create_campaign(session, photo_bytes, category, campaign.split_places(places),
+                               product_name, description, occasion, quality, length_seconds)
+        return order_out(session, lead)
 
     # 2. The order, with its price (shown once, D68) and the first credit taken (Next, D69).
     order = Order(output_type=output_type_for(tool, place), category=category, place=place,
@@ -194,6 +212,8 @@ def send_answers(order_id: str, body: AnswersIn, session=Depends(get_session)):
     session.commit()
 
     send_job(session, job, order)
+    if order.status == order_flow.MAKING_RESULT:
+        start_items(session, order)         # a Campaign with images only: the other items too
     session.refresh(order)
     return order_out(session, order)
 
@@ -221,6 +241,8 @@ def decide_preview(order_id: str, body: PreviewIn, session=Depends(get_session))
     session.commit()
 
     send_job(session, job, order)
+    if body.ok:
+        start_items(session, order)         # a Campaign: the other items too
     session.refresh(order)
     return order_out(session, order)
 
@@ -334,11 +356,45 @@ def check_choices(tool, category, place, product_name, description, quality, len
         if quality is not None or length_seconds is not None:
             return "Quality and length are only for videos."
 
+    return check_texts(product_name, description)
+
+
+def check_texts(product_name, description):
+    """The product name and description must not be too long. The problem, or None."""
     if product_name is not None and len(product_name) > MAX_NAME_LENGTH:
         return f"The product name can be at most {MAX_NAME_LENGTH} letters."
     if description is not None and len(description) > MAX_DESCRIPTION_LENGTH:
         return f"The product description can be at most {MAX_DESCRIPTION_LENGTH} letters."
     return None
+
+
+def check_campaign_choices(category, place, places_text, product_name, description, quality, length_seconds):
+    """Like check_choices, for a Campaign (D38, D67, D70). The first problem, or None."""
+    if place != "":
+        return 'For a Campaign, send the places in "places", not "place".'
+    if category.strip() == "":
+        return "Pick a category."
+
+    places = campaign.split_places(places_text)
+    if len(places) == 0:
+        return "Pick at least one place."
+    for one_place in places:
+        if one_place not in PLACE_SHAPES:
+            return f'"{one_place}" is not a place we know.'
+    if len(set(places)) != len(places):     # a set keeps each place once
+        return "Pick each place only once."
+
+    # Quality and length only when she ticked a video place (D67). One choice for every video.
+    if campaign.has_a_video(places):
+        if quality not in QUALITIES:
+            return "Pick Standard or Pro."
+        if length_seconds not in LENGTHS:
+            return "Pick 5, 8 or 10 seconds."
+    else:
+        if quality is not None or length_seconds is not None:
+            return "Quality and length are only for videos."
+
+    return check_texts(product_name, description)
 
 
 def output_type_for(tool, place):
@@ -414,3 +470,78 @@ def approve_newest_preview(session, order):
         newest.approved = True
         session.add(newest)
         session.commit()
+
+
+# --- Card #33: Campaign helpers -------------------------------------------------------------
+
+def create_campaign(session, photo_bytes, category, places, product_name, description, occasion,
+                    quality, length_seconds):
+    """One order per place, all with the lead's id as campaign_id. Return the lead order.
+
+    Only the lead asks the questions. The other items wait (status "waiting_campaign").
+    """
+    # 1. The lead first: its id becomes the campaign id (see campaign.py).
+    lead = new_campaign_order(campaign.lead_place(places), category, product_name, description,
+                              occasion, quality, length_seconds)
+    lead.campaign_id = lead.id
+    lead.total_credits = estimator.order_total([lead])        # director + preview (video) + its item
+    lead.paid_credits = estimator.PRICE_LIST["director"]      # Next (D69)
+    session.add(lead)
+
+    # 2. The other places. Each pays only for its own item, at Generate.
+    items = []
+    for place in places:
+        if place == lead.place:
+            continue
+        item = new_campaign_order(place, category, product_name, description, occasion,
+                                  quality, length_seconds)
+        item.campaign_id = lead.id
+        item.status = order_flow.WAITING_CAMPAIGN
+        item.total_credits = estimator.item_price(item)
+        session.add(item)
+        items.append(item)
+    session.commit()
+
+    # 3. Her photo in every order, so each item can be made on its own (and retried on its own).
+    save_photo(session, lead, photo_bytes, question_id=None)
+    for item in items:
+        save_photo(session, item, photo_bytes, question_id=None)
+
+    # 4. The director's questions, only once, on the lead.
+    send_job(session, worker.ask_questions_task, lead)
+    session.refresh(lead)
+    return lead
+
+
+def new_campaign_order(place, category, product_name, description, occasion, quality, length_seconds):
+    """One Campaign order (not saved yet). Quality and length only for a video place."""
+    kind = campaign.kind_for_place(place)
+    if kind == "image":
+        quality = None
+        length_seconds = None
+    return Order(output_type=output_type_for(kind, place), category=category, place=place,
+                 product_name=product_name, description=description, occasion=occasion,
+                 quality=quality, length_seconds=length_seconds)
+
+
+def start_items(session, lead):
+    """Generate for a Campaign: copy her answers to every waiting item and start it.
+
+    Does nothing for an order that is not the lead of a Campaign.
+    Each item pays its own price now. If one item cannot be started (Redis is down),
+    worker.send saves the error on that item, so she can "Try again" on it alone.
+    """
+    if not campaign.is_lead(lead):
+        return
+
+    for item in campaign.waiting_items(session, lead):
+        item.questions = list(lead.questions)                 # NEW list and dict, so the
+        item.answers = dict(lead.answers)                     # database saves them (card #3)
+        item.status = order_flow.MAKING_RESULT
+        item.paid_credits = item.total_credits
+        session.add(item)
+        session.commit()
+        try:
+            worker.send(session, worker.make_result_task, item)
+        except worker.WorkerNotRunning:
+            pass                            # the error is saved on the item; go on with the next

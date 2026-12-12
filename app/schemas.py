@@ -6,6 +6,7 @@ FastAPI uses these Pydantic classes to:
   2. draw the /docs page, so React knows exactly what to expect.
 
     order_out(session, order)  →  OrderOut   (everything React needs to show one order)
+    CampaignOut                             (every item of a Campaign, card #33)
 
 An example OrderOut is in the design doc, section 8.1.
 """
@@ -35,6 +36,7 @@ class ResultOut(BaseModel):
 class OrderOut(BaseModel):
     """Everything React needs to draw the screen for one order."""
     id: str
+    campaign_id: str | None             # Campaign only (card #33): the lead order's id. Else None.
     output_type: str
     place: str
     quality: str | None
@@ -59,6 +61,20 @@ class OrderOut(BaseModel):
     photos: list[PhotoOut]
     preview_image_url: str | None       # the newest preview (video only)
     results: list[ResultOut]
+
+
+class CampaignOut(BaseModel):
+    """Every item of a Campaign in one answer (card #33). React asks this every 2 seconds.
+
+    The questions, answers and preview are on the LEAD order (items[0]).
+    Use the lead's id for /answers, /photos and /preview.
+    """
+    campaign_id: str
+    lead_id: str
+    status: str                         # one status for the set (campaign.campaign_status)
+    total_credits: int                  # the price she saw once, for the whole set
+    paid_credits: int                   # taken so far, for the whole set
+    items: list[OrderOut]               # the lead first, then the other places
 
 
 # --- What React sends (card #27) ---------------------------------------------------
@@ -93,6 +109,7 @@ def order_out(session, order):
 
     return OrderOut(
         id=order.id,
+        campaign_id=order.campaign_id,
         output_type=order.output_type,
         place=order.place,
         quality=order.quality,

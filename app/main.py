@@ -8,6 +8,7 @@ Then open:
 
 It puts together:
     the routes          app/routes/orders.py           (/api/...)
+                        app/routes/campaigns.py        (/api/campaigns/..., card #33)
     the files           storage/ served at /files/...  (photos, previews, results)
     CORS                lets the React app (another address) call this API
     the tables          made at start-up if they are missing
@@ -20,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.db import create_tables
-from app.routes import orders
+from app.routes import campaigns, orders
 
 
 @asynccontextmanager
@@ -43,8 +44,9 @@ def create_app():
         allow_headers=["*"],
     )
 
-    # The routes: /api/orders/..., /api/prices, /api/health
+    # The routes: /api/orders/..., /api/prices, /api/health, /api/campaigns/...
     app.include_router(orders.router)
+    app.include_router(campaigns.router)        # /api/campaigns/... (card #33)
 
     # The files: storage/orders/a1b2c3d4/photo_1.png  →  /files/orders/a1b2c3d4/photo_1.png
     settings.STORAGE_DIR.mkdir(parents=True, exist_ok=True)
