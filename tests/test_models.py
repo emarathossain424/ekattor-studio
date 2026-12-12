@@ -7,7 +7,11 @@ conftest.py gives every test empty tables in the TEST database (ekattor_test).
 """
 from app.config import settings
 from app.db import new_session
-from app.models import Order
+import pytest
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import select
+
+from app.models import File, Order, VersionFile
 
 
 def make_order():
@@ -145,3 +149,109 @@ def test_old_estimate_field_is_gone():
     """estimated_credits was replaced by total_credits and paid_credits (D68)."""
     order = Order(output_type="image", category="food", place="story")
     assert not hasattr(order, "estimated_credits")
+
+
+# --- Card #4: the File and VersionFile tables ---------------------------------
+
+def save_order():
+    """A small helper: save a new order and return its id."""
+    order = make_order()
+    with new_session() as session:
+        session.add(order)
+        session.commit()
+        return order.id
+
+
+def test_file_is_saved_for_an_order():
+    """Every photo or result is one row in the files table, linked to its order."""
+    order_id = save_order()
+    photo = File(order_id=order_id, kind="photo", path=f"storage/orders/{order_id}/photo_1.png")
+
+    with new_session() as session:
+        session.add(photo)
+        session.commit()
+        file_id = photo.id                  # the database gave it a number: 1, 2, 3...
+
+    with new_session() as session:
+        loaded = session.get(File, file_id)
+
+    assert loaded.order_id == order_id
+    assert loaded.kind == "photo"
+    assert loaded.approved is False         # defaults
+    assert loaded.use_original is False
+    assert loaded.source_id is None
+    assert loaded.cost_usd == 0
+
+
+def test_upgraded_photo_points_to_its_source():
+    """An upgraded photo remembers which photo it came from (source_id)."""
+    order_id = save_order()
+
+    with new_session() as session:
+        photo = File(order_id=order_id, kind="photo", path="photo_1.png")
+        session.add(photo)
+        session.commit()                    # commit first, so photo.id has a number
+
+        upgraded = File(order_id=order_id, kind="upgraded_photo", path="upgraded_1.png",
+                        source_id=photo.id, cost_usd=0.014)
+        session.add(upgraded)
+        session.commit()
+        photo_id = photo.id
+        upgraded_id = upgraded.id
+
+    with new_session() as session:
+        loaded = session.get(File, upgraded_id)
+        assert loaded.source_id == photo_id
+        assert session.get(File, loaded.source_id).kind == "photo"
+
+
+def test_one_file_in_two_versions():
+    """A shot made for version 1 is reused by version 2 (only the text changed).
+    The file is saved ONCE. Two rows in version_files point to it."""
+    order_id = save_order()
+
+    with new_session() as session:
+        shot = File(order_id=order_id, kind="shot", path="shot_1.mp4", fingerprint="a1b2c3d4e5f6a7b8")
+        session.add(shot)
+        session.commit()
+        session.add(VersionFile(order_id=order_id, version=1, file_id=shot.id))
+        session.add(VersionFile(order_id=order_id, version=2, file_id=shot.id))
+        session.commit()
+        shot_id = shot.id
+
+    with new_session() as session:
+        # select = "give me the rows where ...". Order them by version number.
+        query = select(VersionFile).where(VersionFile.file_id == shot_id).order_by(VersionFile.version)
+        rows = session.exec(query).all()
+
+    versions = [row.version for row in rows]
+    assert versions == [1, 2]
+
+
+def test_same_file_twice_in_one_version_is_refused():
+    """(order_id, version, file_id) together is the primary key, so the same
+    link cannot be saved twice."""
+    order_id = save_order()
+
+    with new_session() as session:
+        shot = File(order_id=order_id, kind="shot", path="shot_1.mp4")
+        session.add(shot)
+        session.commit()
+        shot_id = shot.id
+
+    with new_session() as session:
+        session.add(VersionFile(order_id=order_id, version=1, file_id=shot_id))
+        session.commit()
+
+    with new_session() as session:
+        session.add(VersionFile(order_id=order_id, version=1, file_id=shot_id))
+        with pytest.raises(IntegrityError):
+            session.commit()
+
+
+def test_file_needs_a_real_order():
+    """order_id is a foreign key: it must point to an order that exists."""
+    with new_session() as session:
+        session.add(File(order_id="nope1234", kind="photo", path="photo_1.png"))
+        with pytest.raises(IntegrityError):
+            session.commit()
