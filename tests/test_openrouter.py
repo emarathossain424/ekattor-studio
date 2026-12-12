@@ -144,3 +144,147 @@ def test_missing_key_gives_clear_error(monkeypatch):
         openrouter.chat_json(model="m1", system="S", text="T", images=[], schema={},
                              client=fake_client(handler))
     assert "OPENROUTER_API_KEY" in str(error.value)
+
+
+# --- Card #7: make_image() -------------------------------------------------
+# OpenRouter has 2 addresses for images (decision D74):
+#   api="images" → POST /images             (Flux, Seedream)
+#   api="chat"   → POST /chat/completions   (Gemini)
+
+def tiny_png_base64():
+    """The tiny PNG as base64 text, the way OpenRouter sends pictures."""
+    return base64.b64encode(TINY_PNG).decode("ascii")
+
+
+def images_answer(cost=0.014):
+    """What POST /images sends back: the picture as base64 in data[0].b64_json."""
+    return httpx.Response(200, json={"data": [{"b64_json": tiny_png_base64()}],
+                                     "usage": {"cost": cost}})
+
+
+def chat_image_answer(cost=0.034):
+    """What POST /chat/completions sends back: the picture as a data URL in message.images."""
+    data_url = "data:image/png;base64," + tiny_png_base64()
+    return httpx.Response(200, json={
+        "choices": [{"message": {"content": "", "images": [{"image_url": {"url": data_url}}]}}],
+        "usage": {"cost": cost},
+    })
+
+
+def test_make_image_saves_png(tmp_path):
+    out_path = tmp_path / "result.png"
+
+    def handler(request):
+        return chat_image_answer(cost=0.034)
+
+    cost = openrouter.make_image(model="google/gemini-3.1-flash-lite-image", api="chat",
+                                 prompt="A perfume bottle on a gold table", references=[],
+                                 out_path=out_path, client=fake_client(handler))
+
+    assert cost == 0.034
+    assert out_path.exists()
+    assert out_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"     # the first bytes of every PNG file
+
+
+def test_make_image_images_api_uses_images_address(tmp_path):
+    photo = tmp_path / "photo.png"
+    photo.write_bytes(TINY_PNG)
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        return images_answer(cost=0.014)
+
+    cost = openrouter.make_image(model="black-forest-labs/flux-3-image-klein", api="images",
+                                 prompt="Same bottle, studio light", references=[photo],
+                                 out_path=tmp_path / "out.png", client=fake_client(handler))
+
+    assert seen["url"] == "https://openrouter.ai/api/v1/images"
+    assert seen["body"]["model"] == "black-forest-labs/flux-3-image-klein"
+    assert seen["body"]["response_format"] == "b64_json"
+    reference = seen["body"]["input_references"][0]["image_url"]["url"]
+    assert reference.startswith("data:image/png;base64,")
+    assert cost == 0.014
+    assert (tmp_path / "out.png").exists()
+
+
+def test_make_image_chat_api_asks_for_an_image(tmp_path):
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        return chat_image_answer()
+
+    openrouter.make_image(model="google/gemini-3.1-flash-lite-image", api="chat", prompt="P",
+                          references=[], out_path=tmp_path / "out.png", aspect_ratio="9:16",
+                          client=fake_client(handler))
+
+    assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert seen["body"]["modalities"] == ["image", "text"]
+    assert seen["body"]["image_config"] == {"aspect_ratio": "9:16"}
+
+
+def test_image_sent_as_a_web_link_is_downloaded(tmp_path):
+    """Some models send a link to the picture instead of the picture itself."""
+    def handler(request):
+        if request.url.path == "/api/v1/images":
+            return httpx.Response(200, json={"data": [{"url": "https://files.example/pic.png"}]})
+        return httpx.Response(200, content=TINY_PNG)     # the download of the link
+
+    openrouter.make_image(model="m1", api="images", prompt="P", references=[],
+                          out_path=tmp_path / "out.png", client=fake_client(handler))
+    assert (tmp_path / "out.png").exists()
+
+
+def test_refused_aspect_ratio_tries_once_without_it(tmp_path):
+    """Some models refuse the aspect_ratio field with error 400. Then we try once without it."""
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "aspect_ratio" in body:
+            return httpx.Response(400, json={"error": {"message": "aspect_ratio not supported"}})
+        return images_answer()
+
+    openrouter.make_image(model="m1", api="images", prompt="P", references=[],
+                          out_path=tmp_path / "out.png", aspect_ratio="9:16",
+                          client=fake_client(handler))
+
+    assert len(bodies) == 2                        # asked twice
+    assert "aspect_ratio" in bodies[0]
+    assert "aspect_ratio" not in bodies[1]
+
+
+def test_no_image_in_answer_raises_bad_answer(tmp_path):
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "I cannot draw that."}}]})
+
+    with pytest.raises(openrouter.BadAnswerError):
+        openrouter.make_image(model="m1", api="chat", prompt="P", references=[],
+                              out_path=tmp_path / "out.png", client=fake_client(handler))
+
+
+def test_unknown_api_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        openrouter.make_image(model="m1", api="pictures", prompt="P", references=[],
+                              out_path=tmp_path / "out.png")
+
+
+def test_jpeg_answer_is_saved_as_png(tmp_path):
+    """Models also send JPEG or WebP. We always save a real PNG."""
+    import io
+    from PIL import Image
+    jpeg = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(jpeg, "JPEG")
+    jpeg_base64 = base64.b64encode(jpeg.getvalue()).decode("ascii")
+
+    def handler(request):
+        return httpx.Response(200, json={"data": [{"b64_json": jpeg_base64}]})
+
+    out_path = tmp_path / "out.png"
+    openrouter.make_image(model="m1", api="images", prompt="P", references=[],
+                          out_path=out_path, client=fake_client(handler))
+    assert Image.open(out_path).format == "PNG"

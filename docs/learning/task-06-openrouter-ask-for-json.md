@@ -46,10 +46,10 @@ return ({"questions": [...]}, 0.0013)
 
 | Step | Function | Line |
 |---|---|---|
-| 1 | `chat_json` builds the body, `make_user_content`, `image_to_data_url` | [46](../../app/services/openrouter.py#L46), [87](../../app/services/openrouter.py#L87), [96](../../app/services/openrouter.py#L96) |
-| 2–5 | `post_to_openrouter` | [115](../../app/services/openrouter.py#L115) |
-| 6–7 | `chat_json` | [76-80](../../app/services/openrouter.py#L76-L80) |
-| 8 | `read_cost` | [148](../../app/services/openrouter.py#L148) |
+| 1 | `chat_json` builds the body, `make_user_content`, `image_to_data_url` | [71](../../app/services/openrouter.py#L71), [112](../../app/services/openrouter.py#L112), [121](../../app/services/openrouter.py#L121) |
+| 2–5 | `post_to_openrouter` | [140](../../app/services/openrouter.py#L140) |
+| 6–7 | `chat_json` | [101-105](../../app/services/openrouter.py#L101-L105) |
+| 8 | `read_cost` | [174](../../app/services/openrouter.py#L174) |
 
 ### What we send (the body)
 
