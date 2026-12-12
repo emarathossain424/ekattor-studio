@@ -47,6 +47,18 @@ It checks PostgreSQL and starts 4 programs in one terminal. Each log line starts
 
 Press **Ctrl+C** to stop them all. ComfyUI (only for Pro video) is started by hand.
 
+### Pro video with ComfyUI (optional, $0, runs on this Mac)
+
+ComfyUI is installed in `~/ComfyUI`, with the LTX-Video 2B distilled model (card #19).
+Start it in a second terminal, then start `dev.sh` with the ComfyUI engine:
+
+```bash
+cd ~/ComfyUI && .venv/bin/python main.py --listen 127.0.0.1 --port 8188
+VIDEO_ENGINE=comfyui ./dev.sh          # or put VIDEO_ENGINE=comfyui in .env
+```
+
+One 4-second shot takes about 3–4 minutes on the Mac mini M4 (16 GB).
+
 ### 3. Try it
 
 Open **http://127.0.0.1:8000/docs**. Click a route, then **Try it out**.
