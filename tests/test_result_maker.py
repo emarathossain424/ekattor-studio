@@ -461,3 +461,34 @@ def test_use_original_photo_is_used_in_the_result(monkeypatch):
 
     names = [path.name for path in seen[0]]
     assert names == ["preview_1.png", "photo_1.png"]
+
+
+class RemembersPrompts:
+    """A video engine that remembers the prompt of every shot (card #35)."""
+
+    def __init__(self):
+        self.prompts = []
+
+    def make_shot(self, start_image, prompt, seconds, seed, out_path, report):
+        self.prompts.append(prompt)
+        return DemoEngine().make_shot(start_image, prompt, seconds, seed, out_path, report)
+
+
+def test_every_shot_prompt_says_the_product_stays_still(monkeypatch, distinct_pictures):
+    """Card #35: the first real Pro video showed a hand lifting the cap. Every shot prompt
+    now ends with a fixed sentence: the product stands alone and only the camera and light move."""
+    engine = RemembersPrompts()
+
+    def use_this_engine(name):
+        return engine
+
+    monkeypatch.setattr(video_engines, "get_engine", use_this_engine)
+
+    with new_session() as session:
+        order = approved_video_order(session, "pro", 10)
+        result_maker.make_result(session, order)
+
+    assert len(engine.prompts) == 2                             # Pro 10 s → 2 shots
+    for prompt in engine.prompts:
+        assert prompt.endswith(result_maker.STILL_PRODUCT)
+        assert prompt.startswith("Slow push in")                # the director's words come first

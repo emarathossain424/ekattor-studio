@@ -30,7 +30,9 @@ HOW MANY PICTURES AND SHOTS
   "zoom_in", "zoom_out", "pan_left" or "pan_right".
 - video quality "pro": 5 seconds = 1 shot of 5 seconds; 8 seconds = 2 shots of 4 seconds;
   10 seconds = 2 shots of 5 seconds. One start picture per shot. Each shot has a short
-  video_prompt that says how the camera and the light move.
+  video_prompt that says ONLY how the camera and the light move, for example
+  "Slow push in, soft light moves across the glass." The product never moves, opens or
+  changes. Never write about people, hands, opening the product, or pouring.
 
 RULES
 1. KEEP THE PRODUCT EXACTLY AS IN THE PHOTO: same colour, shape, label, ripeness and texture.

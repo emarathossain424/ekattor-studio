@@ -46,6 +46,14 @@ PLACE_SHAPES = {
 # Every video is tall (the video size in settings is 448 × 768).
 VIDEO_SHAPE = "9:16"
 
+# Card #35: the first real Pro video showed a hand lifting the bottle cap.
+# Every shot prompt ends with this sentence, whatever the director wrote.
+# It says only what we WANT. "Hands" is in the workflow's "no" list instead
+# (workflows/ltx_image_to_video.json, node 4), because a video model often
+# misses the word "no" and draws the hands anyway.
+STILL_PRODUCT = ("The product stands alone, closed and completely still in the center. "
+                 "Only the camera and the light move.")
+
 
 def aspect_for(place):
     """The picture shape for a place. An unknown place gets a square (1:1)."""
@@ -315,7 +323,8 @@ def make_pro_video(session, order, plan, out_path):
         if row is None:
             number = len(files.rows_of_kind(session, order.id, "shot")) + 1
             shot_path = files.order_dir(order.id) / f"shot_{number}.mp4"
-            cost = engine.make_shot(start_path, shot.video_prompt, shot.seconds, seed, shot_path, report)
+            prompt = shot.video_prompt.strip() + " " + STILL_PRODUCT
+            cost = engine.make_shot(start_path, prompt, shot.seconds, seed, shot_path, report)
             order.real_cost_usd = order.real_cost_usd + cost
             row = files.add_file(session, order.id, "shot", shot_path, fingerprint=code, cost_usd=cost)
         shot_rows.append(row)
