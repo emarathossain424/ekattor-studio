@@ -14,7 +14,8 @@ Which director runs is a setting:
     DIRECTOR_ENGINE=fake        → fake_ai.py: fixed answers, cost 0 (the default)
     DIRECTOR_ENGINE=openrouter  → the real AI (settings.DIRECTOR_MODEL)
 
-When the AI's answer is bad (not JSON, or the wrong shape), we ask ONE more time.
+When the AI's answer is bad (not JSON, the wrong shape, or it breaks a rule), we ask
+ONE more time. The rules: check_questions and check_plan in director_shapes.py.
 If it is bad again:
     - questions → Rina gets the hand-made questions (fallback_questions.py)
     - other jobs → DirectorError with a simple message
@@ -27,7 +28,9 @@ from pydantic import ValidationError
 from app import order_flow
 from app.config import PROMPTS_DIR, settings
 from app.services import fake_ai, fallback_questions, openrouter
-from app.services.director_shapes import ImagePrompt, Plan, QuestionList, check_questions
+from app.services.director_shapes import (ImagePrompt, Plan, QuestionList, check_plan,
+                                          check_questions, clean_questions,
+                                          fill_missing_defaults, fix_scene_seconds)
 
 # How many times we ask the AI before we give up: the first try + one more.
 TRIES = 2
@@ -54,8 +57,16 @@ def ask_questions(order, photos):
     for attempt in range(TRIES):
         question_list, cost = ask_once("ask_questions", values, photos, QuestionList)
         total_cost = total_cost + cost
+        if question_list is None:
+            continue                       # the wrong shape: ask again
+
+        # Fix the small mistakes the cheap model makes (card #30): junk options,
+        # example defaults like "e.g., 499 BDT", and missing defaults.
+        clean_questions(question_list.questions)
+        fill_missing_defaults(question_list.questions)
+
         # A good answer must have the right shape AND follow the rules.
-        if question_list is not None and check_questions(question_list.questions, is_video):
+        if check_questions(question_list.questions, is_video):
             return question_list.questions, total_cost
 
     # Bad twice: use the hand-made questions, so she never sees a broken form.
@@ -69,7 +80,7 @@ def write_plan(order, photos):
         return fake_ai.write_plan(order, photos)
 
     values = order_values(order, changes=None, plan=None)
-    return ask_with_one_more_try("write_plan", values, photos, Plan)
+    return ask_for_plan("write_plan", values, photos, order)
 
 
 def write_image_prompt(order, photos, changes):
@@ -88,7 +99,7 @@ def apply_changes(order, plan, changes, photos):
         return fake_ai.apply_changes(order, plan, changes, photos)
 
     values = order_values(order, changes=changes, plan=plan)
-    return ask_with_one_more_try("apply_changes", values, photos, Plan)
+    return ask_for_plan("apply_changes", values, photos, order)
 
 
 # --- Asking the AI ----------------------------------------------------------
@@ -101,6 +112,27 @@ def ask_with_one_more_try(prompt_name, values, photos, shape):
         total_cost = total_cost + cost
         if answer is not None:
             return answer, total_cost
+
+    raise DirectorError("The director could not plan this. Please try again.")
+
+
+def ask_for_plan(prompt_name, values, photos, order):
+    """Ask the AI for a plan. Return (plan, cost).
+
+    A plan with the wrong shape, or the wrong number of pictures or shots, gets one
+    more try. Bad twice → DirectorError. Seconds that do not add up are fixed for free.
+    """
+    total_cost = 0
+    for attempt in range(TRIES):
+        plan, cost = ask_once(prompt_name, values, photos, Plan)
+        total_cost = total_cost + cost
+        if plan is None:
+            continue                       # the wrong shape: ask again
+        if not check_plan(plan, order):
+            continue                       # the wrong number of pictures or shots (card #30)
+
+        fix_scene_seconds(plan, order)
+        return plan, total_cost
 
     raise DirectorError("The director could not plan this. Please try again.")
 

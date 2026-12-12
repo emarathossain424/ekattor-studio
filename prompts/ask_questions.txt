@@ -32,6 +32,11 @@ RULES FOR THE QUESTIONS
    - "text": a short free answer. The default is an empty text or a short suggestion.
    - "photo": an upload button. No default.
 8. Every question except "photo" must have a sensible default, so she can skip it.
+   A "choice" or "multi" question MUST have a default too. It is one of its options.
+   A question about the price or the offer has an EMPTY default (""). Never write an
+   example price like "e.g., 499 BDT": it could end up on her ad.
+   "options" holds only the answers she can pick. Never put the word "default" in it,
+   and never repeat an option.
 9. Use ids "q1", "q2", and so on. No two questions may have the same id or the same text.
 10. Write the questions in simple English.
 
