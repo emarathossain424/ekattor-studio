@@ -31,11 +31,17 @@ It has 2 main jobs:
         aspect_ratio="9:16",
     )
 
-Card #8 adds get_prices() to this file.
+3. get_prices()  (card #8)
+    The price of every model, in US dollars per token. Downloaded at most
+    once a day; a copy is kept in storage/prices.json.
+
+    prices = get_prices()
+    prices["google/gemini-3.1-flash-lite"]   # {"prompt": 2.5e-07, "completion": 1.5e-06, "image_output": 0}
 """
 import base64
 import io
 import json
+import time
 
 import httpx
 from PIL import Image
@@ -48,6 +54,10 @@ API_URL = "https://openrouter.ai/api/v1"
 # How long we wait for an answer before we give up (in seconds).
 CHAT_TIMEOUT = 120
 IMAGE_TIMEOUT = 300          # making a picture is slower
+PRICES_TIMEOUT = 60
+
+# Keep the price copy for 1 day (in seconds: 24 hours x 60 minutes x 60 seconds).
+PRICES_MAX_AGE = 24 * 60 * 60
 
 
 class OpenRouterError(Exception):
@@ -331,3 +341,88 @@ def download(url, client=None):
         raise OpenRouterError(f"Could not download the picture (error {response.status_code}).",
                               status_code=response.status_code)
     return response.content
+
+
+# ===========================================================================
+# Card #8: get_prices()
+# ===========================================================================
+
+def get_prices(client=None):
+    """The price of every OpenRouter model, in US dollars per token.
+
+    Returns a dict:  model id → {"prompt": ..., "completion": ..., "image_output": ...}
+
+    A copy is saved in storage/prices.json. If the copy is less than 1 day old,
+    we read it and do NOT download. If the download fails, we use the old copy.
+
+    Note: image models have no simple "price per picture" in this list.
+    The real cost of each picture comes from usage.cost (see make_image).
+    """
+    copy_path = settings.STORAGE_DIR / "prices.json"
+
+    # 1. A fresh copy exists: use it.
+    if copy_path.exists() and file_age_in_seconds(copy_path) < PRICES_MAX_AGE:
+        return json.loads(copy_path.read_text())
+
+    # 2. Otherwise download both lists. If that fails, use the old copy if we have one.
+    try:
+        prices = download_prices(client)
+    except OpenRouterError:
+        if copy_path.exists():
+            return json.loads(copy_path.read_text())
+        raise
+
+    # 3. Save a copy for next time.
+    copy_path.parent.mkdir(parents=True, exist_ok=True)
+    copy_path.write_text(json.dumps(prices, indent=2))
+    return prices
+
+
+def file_age_in_seconds(path):
+    """How many seconds ago the file was last changed."""
+    last_changed = path.stat().st_mtime        # a time, in seconds since 1970
+    return time.time() - last_changed
+
+
+def download_prices(client=None):
+    """Download the text model list and the image model list. Return one dict for both."""
+    text_models = get_model_list("/models", client)
+    image_models = get_model_list("/models?output_modalities=image", client)
+
+    prices = {}
+    for model in text_models + image_models:
+        pricing = model.get("pricing") or {}
+        prices[model["id"]] = {
+            "prompt": to_number(pricing.get("prompt")),             # $ per input token
+            "completion": to_number(pricing.get("completion")),     # $ per output token
+            "image_output": to_number(pricing.get("image_output")), # $ per picture token
+        }
+    return prices
+
+
+def get_model_list(path, client=None):
+    """GET one model list from OpenRouter. It is public, so no key is needed."""
+    made_here = False
+    if client is None:
+        client = httpx.Client()
+        made_here = True
+
+    try:
+        response = client.get(API_URL + path, timeout=PRICES_TIMEOUT)
+    except httpx.HTTPError:
+        raise OpenRouterError("Could not download the price list. Please try again.")
+    finally:
+        if made_here:
+            client.close()
+
+    if response.status_code != 200:
+        raise OpenRouterError(f"Could not download the price list (error {response.status_code}).",
+                              status_code=response.status_code)
+    return response.json()["data"]
+
+
+def to_number(text):
+    """OpenRouter sends prices as text, like "0.00000025". Turn it into a number. Missing = 0."""
+    if text is None:
+        return 0
+    return float(text)
