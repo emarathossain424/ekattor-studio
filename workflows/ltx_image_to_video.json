@@ -18,7 +18,7 @@
   "4": {
     "class_type": "CLIPTextEncode",
     "_meta": {"title": "What we do not want"},
-    "inputs": {"text": "worst quality, blurry, jittery, distorted, warped product, changed label, text, watermark", "clip": ["2", 0]}
+    "inputs": {"text": "worst quality, blurry, jittery, distorted, warped product, changed label, text, watermark, hand, hands, fingers, arm, person, people, holding the product, touching the product, opening the cap, removing the cap, cap moving, lid moving, pouring", "clip": ["2", 0]}
   },
   "5": {
     "class_type": "LTXVConditioning",

@@ -115,7 +115,7 @@ def make_pro_video_plan(length):
     number = 1
     for seconds in shot_seconds:
         picture = Picture(id=f"p{number}", prompt=f"Start of shot {number}: the same product, warm light")
-        shot = Shot(id=f"s{number}", picture_id=picture.id, video_prompt="Slow push in, light moves on the glass",
+        shot = Shot(id=f"s{number}", picture_id=picture.id, video_prompt="Slow push in, soft light moves across the glass.",
                     seconds=seconds)
         pictures.append(picture)
         shots.append(shot)
