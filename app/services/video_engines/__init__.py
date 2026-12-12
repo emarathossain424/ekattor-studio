@@ -11,11 +11,14 @@ Pick one with the setting VIDEO_ENGINE:
 
 The shape every engine follows is in base.py.
 """
+from app.services.video_engines.comfyui import ComfyUIEngine
 from app.services.video_engines.demo import DemoEngine
 
 
 def get_engine(name):
-    """The video engine for this name. Card #18 adds "comfyui"."""
+    """The video engine for this name: "demo" (free FFmpeg zoom) or "comfyui" (AI on this Mac)."""
     if name == "demo":
         return DemoEngine()
-    raise ValueError(f'Unknown VIDEO_ENGINE "{name}". Use "demo".')
+    if name == "comfyui":
+        return ComfyUIEngine()
+    raise ValueError(f'Unknown VIDEO_ENGINE "{name}". Use "demo" or "comfyui".')

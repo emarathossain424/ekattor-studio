@@ -8,13 +8,16 @@ The demo engine uses the REAL FFmpeg program on this Mac. It is free and takes a
 import json
 import subprocess
 
+import httpx
 import pytest
 from PIL import Image
 
 from app.config import settings
 from app.services import standard_video, video_editor, video_engines
 from app.services.director_shapes import TextItem
+from app.services.video_engines import comfyui
 from app.services.video_engines.base import VideoError
+from app.services.video_engines.comfyui import ComfyUIEngine
 from app.services.video_engines.demo import DemoEngine
 
 
@@ -207,3 +210,156 @@ def test_add_texts_with_no_texts_copies_the_video(tmp_path):
     DemoEngine().make_shot(make_picture(tmp_path / "s.png"), "x", 1, 1, video, no_report)
     out_path = video_editor.add_texts(video, [], tmp_path / "same.mp4")
     assert out_path.exists()
+
+
+# --- Card #18: the ComfyUI engine, with a FAKE ComfyUI ---------------------------
+# ComfyUI is a small web server on this Mac. These tests replace it with a fake
+# server (httpx.MockTransport), so no ComfyUI and no GPU are needed.
+
+class FakeComfyUI:
+    """A fake ComfyUI. It answers the 5 addresses the engine uses, and remembers what it got.
+
+    waits_before_done: how many times /history says "not ready yet" before "done".
+    status: what /history says at the end: "success" or "error".
+    """
+
+    def __init__(self, waits_before_done=0, status="success", file_name="LTX_00001.mp4"):
+        self.waits_before_done = waits_before_done
+        self.status = status
+        self.file_name = file_name
+        self.history_calls = 0
+        self.workflow = None                        # the filled workflow it received
+        self.uploaded = False
+
+    def handle(self, request):
+        path = request.url.path
+        if path == "/system_stats":
+            return httpx.Response(200, json={"system": {"os": "darwin"}})
+        if path == "/upload/image":
+            self.uploaded = True
+            return httpx.Response(200, json={"name": "start_1.png", "subfolder": "", "type": "input"})
+        if path == "/prompt":
+            self.workflow = json.loads(request.content)["prompt"]
+            return httpx.Response(200, json={"prompt_id": "abc123"})
+        if path == "/history/abc123":
+            self.history_calls = self.history_calls + 1
+            if self.history_calls <= self.waits_before_done:
+                return httpx.Response(200, json={})            # not ready yet
+            return httpx.Response(200, json={"abc123": {
+                "status": {"status_str": self.status, "completed": True},
+                "outputs": {"5": {"gifs": [{"filename": self.file_name, "subfolder": "", "type": "output"}]}},
+            }})
+        if path == "/view":
+            return httpx.Response(200, content=b"fake mp4 bytes")
+        return httpx.Response(404)
+
+
+def comfy_engine(fake):
+    """A small helper: the real engine, talking to the fake ComfyUI."""
+    return ComfyUIEngine(client=httpx.Client(transport=httpx.MockTransport(fake.handle)))
+
+
+@pytest.fixture
+def no_waiting(monkeypatch):
+    """Do not really wait 3 seconds between questions in the tests."""
+    monkeypatch.setattr(comfyui, "POLL_SECONDS", 0)
+
+
+def test_comfyui_not_running_gives_simple_error(tmp_path):
+    def nobody_home(request):
+        raise httpx.ConnectError("connection refused")
+
+    engine = ComfyUIEngine(client=httpx.Client(transport=httpx.MockTransport(nobody_home)))
+    with pytest.raises(VideoError) as error:
+        engine.make_shot(make_picture(tmp_path / "s.png"), "slow push in", 4, 42, tmp_path / "shot.mp4", no_report)
+    assert "Video maker is not running" in str(error.value)
+
+
+def test_comfyui_fills_placeholders(tmp_path, no_waiting):
+    fake = FakeComfyUI()
+    comfy_engine(fake).make_shot(make_picture(tmp_path / "s.png"), "slow push in", 4, 42,
+                                 tmp_path / "shot.mp4", no_report)
+
+    workflow = fake.workflow
+    assert workflow["2"]["inputs"]["text"] == "slow push in"
+    assert workflow["1"]["inputs"]["image"] == "start_1.png"      # the name ComfyUI gave the upload
+    assert workflow["4"]["inputs"]["seed"] == 42
+    assert workflow["3"]["inputs"]["length"] == 97                # 4 s → 97 frames (8 × 12 + 1)
+    assert workflow["3"]["inputs"]["width"] == settings.VIDEO_WIDTH
+    assert workflow["3"]["inputs"]["height"] == settings.VIDEO_HEIGHT
+
+
+def test_comfyui_saves_the_video_and_returns_the_cost(tmp_path, no_waiting):
+    fake = FakeComfyUI()
+    out_path = tmp_path / "shot.mp4"
+    cost = comfy_engine(fake).make_shot(make_picture(tmp_path / "s.png"), "x", 4, 1, out_path, no_report)
+    assert out_path.read_bytes() == b"fake mp4 bytes"
+    assert cost == 4 * settings.LOCAL_VIDEO_COST_PER_SECOND
+    assert fake.uploaded is True
+
+
+def test_comfyui_waits_until_the_video_is_ready(tmp_path, no_waiting):
+    fake = FakeComfyUI(waits_before_done=3)
+    comfy_engine(fake).make_shot(make_picture(tmp_path / "s.png"), "x", 4, 1, tmp_path / "shot.mp4", no_report)
+    assert fake.history_calls == 4                                 # 3 × "not ready" + 1 × "done"
+
+
+def test_comfyui_reports_progress(tmp_path, no_waiting):
+    messages = []
+
+    def remember(text, progress):
+        messages.append(progress)
+
+    comfy_engine(FakeComfyUI()).make_shot(make_picture(tmp_path / "s.png"), "x", 4, 1,
+                                          tmp_path / "shot.mp4", remember)
+    assert messages[0] == 0
+    assert messages[-1] == 100
+
+
+def test_prompt_with_quotes_keeps_the_workflow_valid(tmp_path, no_waiting):
+    """A prompt like: light on the "gold" cap  must not break the JSON."""
+    fake = FakeComfyUI()
+    prompt = 'light moves on the "gold" cap'
+    comfy_engine(fake).make_shot(make_picture(tmp_path / "s.png"), prompt, 4, 1, tmp_path / "shot.mp4", no_report)
+    assert fake.workflow["2"]["inputs"]["text"] == prompt
+
+
+def test_comfyui_error_gives_simple_error(tmp_path, no_waiting):
+    with pytest.raises(VideoError) as error:
+        comfy_engine(FakeComfyUI(status="error")).make_shot(make_picture(tmp_path / "s.png"), "x", 4, 1,
+                                                            tmp_path / "shot.mp4", no_report)
+    assert "failed" in str(error.value)
+
+
+def test_comfyui_too_slow_gives_simple_error(tmp_path, no_waiting, monkeypatch):
+    monkeypatch.setattr(comfyui, "SHOT_TIME_LIMIT", 0)            # give up at once, for this test
+    with pytest.raises(VideoError) as error:
+        comfy_engine(FakeComfyUI(waits_before_done=1000)).make_shot(make_picture(tmp_path / "s.png"), "x", 4,
+                                                                    1, tmp_path / "shot.mp4", no_report)
+    assert "too long" in str(error.value)
+
+
+def test_comfyui_must_send_an_mp4(tmp_path, no_waiting):
+    with pytest.raises(VideoError) as error:
+        comfy_engine(FakeComfyUI(file_name="LTX_00001.webp")).make_shot(make_picture(tmp_path / "s.png"), "x",
+                                                                         4, 1, tmp_path / "shot.mp4", no_report)
+    assert "mp4" in str(error.value)
+
+
+def test_missing_workflow_file_gives_simple_error(tmp_path, no_waiting, monkeypatch):
+    monkeypatch.setattr(settings, "COMFYUI_WORKFLOW", "does_not_exist.json")
+    with pytest.raises(VideoError) as error:
+        comfy_engine(FakeComfyUI()).make_shot(make_picture(tmp_path / "s.png"), "x", 4, 1,
+                                              tmp_path / "shot.mp4", no_report)
+    assert "does_not_exist.json" in str(error.value)
+
+
+def test_frames_for_ltx():
+    """LTX needs 8 × n + 1 frames."""
+    assert comfyui.frames_for(4) == 97
+    assert comfyui.frames_for(5) == 121
+    assert (comfyui.frames_for(3) - 1) % 8 == 0
+
+
+def test_get_engine_comfyui():
+    assert isinstance(video_engines.get_engine("comfyui"), ComfyUIEngine)
