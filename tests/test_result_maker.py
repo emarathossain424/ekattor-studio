@@ -6,6 +6,8 @@ Run:  .venv/bin/pytest tests/test_result_maker.py -v
 conftest.py makes every test use the fake director and fake image maker,
 an empty test database and a temporary storage folder. Nothing costs money.
 """
+import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -14,7 +16,9 @@ from sqlmodel import select
 
 from app.db import new_session
 from app.models import File, Order, VersionFile
-from app.services import fake_ai, files, image_maker, result_maker
+from app.services import fake_ai, files, image_maker, result_maker, video_engines
+from app.services.video_engines.base import VideoError
+from app.services.video_engines.demo import DemoEngine
 
 
 def make_video_order_with_photos(session, photo_count=2, place="reel"):
@@ -273,3 +277,187 @@ def test_result_needs_a_plan():
         session.commit()
         with pytest.raises(ValueError):
             result_maker.make_result(session, order)
+
+
+# --- Card #22: the final video (Standard and Pro) -----------------------------------
+# These tests use the fake director, the fake image maker and the DEMO video engine
+# (real FFmpeg, free, about 1 second per shot).
+
+def video_seconds_and_audio(path):
+    """A small helper: (seconds, has sound) of a video, from ffprobe."""
+    command = ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
+               "-of", "json", str(path)]
+    data = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    kinds = []
+    for stream in data["streams"]:
+        kinds.append(stream["codec_type"])
+    return float(data["format"]["duration"]), "audio" in kinds
+
+
+def approved_video_order(session, quality="standard", length_seconds=10, output_type="video"):
+    """A small helper: a video order whose preview she already said "yes" to."""
+    order = make_video_order_with_photos(session, photo_count=1)
+    order.quality = quality
+    order.length_seconds = length_seconds
+    order.output_type = output_type
+    session.add(order)
+    session.commit()
+
+    preview = result_maker.make_preview(session, order, changes=None)
+    preview.approved = True
+    session.add(preview)
+    session.commit()
+    return order
+
+
+def test_video_standard_result_is_mp4():
+    with new_session() as session:
+        order = approved_video_order(session, "standard", 10)
+
+        version = result_maker.make_result(session, order)
+
+        assert version == 1
+        result = rows_of_kind(session, order.id, "result")[0]
+        assert result.path.endswith(".mp4")
+        seconds, has_sound = video_seconds_and_audio(result.path)
+        assert abs(seconds - 10) < 0.2                          # exactly what she paid for
+        assert has_sound is True                                # music
+        assert len(rows_of_kind(session, order.id, "scene_image")) == 3   # Standard 10 s → 3 scenes
+
+
+@pytest.fixture
+def distinct_pictures(monkeypatch):
+    """The fake image maker copies her photo, so all its pictures look the same.
+    This makes every AI picture a different colour, so 2 shots really are 2 different shots."""
+    colours = ["red", "green", "blue", "yellow", "purple", "orange", "pink", "brown"]
+    calls = []
+
+    def coloured_picture(prompt, references, out_path, aspect_ratio="9:16"):
+        colour = colours[len(calls) % len(colours)]
+        calls.append(prompt)
+        Image.new("RGB", (448, 768), colour).save(out_path)
+        return 0
+
+    monkeypatch.setattr(image_maker, "make_image", coloured_picture)
+
+
+def test_two_identical_parts_are_linked_once():
+    """2 shots made exactly the same way are 1 reused file. The version links it only once."""
+    with new_session() as session:
+        order = approved_video_order(session, "pro", 10)          # the fake pictures all look the same
+        result_maker.make_result(session, order)                  # must not fail on a double link
+        assert len(rows_of_kind(session, order.id, "shot")) == 1  # the 2nd shot reused the 1st
+
+
+def test_video_pro_result_is_exactly_the_paid_length(distinct_pictures):
+    with new_session() as session:
+        order = approved_video_order(session, "pro", 10)
+        result_maker.make_result(session, order)
+        result = rows_of_kind(session, order.id, "result")[0]
+        seconds, has_sound = video_seconds_and_audio(result.path)
+        assert abs(seconds - 10) < 0.2                          # 2 shots × 5 s, no fade lost
+        assert len(rows_of_kind(session, order.id, "shot")) == 2
+        assert len(rows_of_kind(session, order.id, "start_image")) == 2
+
+
+def test_video_uses_the_approved_preview_first(monkeypatch):
+    seen = []
+
+    def remember(prompt, references, out_path, aspect_ratio="9:16"):
+        seen.append(references)
+        Image.new("RGB", (448, 768), "gold").save(out_path)
+        return 0
+
+    with new_session() as session:
+        order = approved_video_order(session, "standard", 5)
+        monkeypatch.setattr(image_maker, "make_image", remember)
+        result_maker.make_result(session, order)
+
+    for references in seen:
+        assert references[0].name == "preview_1.png"            # every scene looks at the preview first
+
+
+def test_price_edit_reuses_pictures(monkeypatch):
+    """A video ad, then "make the price bigger": no new AI pictures, the same scene files."""
+    calls = []
+    real_make_image = image_maker.make_image
+
+    def counting_make_image(prompt, references, out_path, aspect_ratio="9:16"):
+        calls.append(prompt)
+        return real_make_image(prompt, references, out_path, aspect_ratio)
+
+    with new_session() as session:
+        order = approved_video_order(session, "standard", 5, output_type="video_ad")
+        monkeypatch.setattr(image_maker, "make_image", counting_make_image)
+        result_maker.make_result(session, order)
+        calls_after_version_1 = len(calls)
+
+        new_plan, cost = fake_ai.apply_changes(order, result_maker.Plan.model_validate(order.plan),
+                                               "make the price bigger", photos=[])
+        order.plan = new_plan.model_dump()
+        result_maker.make_result(session, order)
+
+        assert len(calls) == calls_after_version_1               # no new AI picture
+        scenes = rows_of_kind(session, order.id, "scene_image")
+        assert len(scenes) == 2                                  # Standard 5 s → 2 scenes, made once
+        for scene in scenes:
+            assert scene.id in version_file_ids(session, order.id, 1)
+            assert scene.id in version_file_ids(session, order.id, 2)
+
+
+class FailsOnceOnShot2:
+    """A video engine that fails the FIRST time it makes shot 2, like a crash in the middle."""
+
+    def __init__(self):
+        self.made = []                    # the prompt of every shot it really made
+        self.failed_once = False
+
+    def make_shot(self, start_image, prompt, seconds, seed, out_path, report):
+        if len(self.made) == 1 and not self.failed_once:
+            self.failed_once = True
+            raise VideoError("The AI video failed in the video maker. Please try again.")
+        self.made.append(start_image.name)
+        return DemoEngine().make_shot(start_image, prompt, seconds, seed, out_path, report)
+
+
+def test_retry_after_failure_reuses_finished_parts(monkeypatch, distinct_pictures):
+    engine = FailsOnceOnShot2()
+
+    def use_the_failing_engine(name):
+        return engine
+
+    monkeypatch.setattr(video_engines, "get_engine", use_the_failing_engine)
+
+    with new_session() as session:
+        order = approved_video_order(session, "pro", 10)
+
+        with pytest.raises(VideoError):
+            result_maker.make_result(session, order)            # shot 2 fails
+        assert order.current_version == 0                       # no version was made
+
+        result_maker.make_result(session, order)                # "Try again"
+
+    assert len(engine.made) == 2                                # shot 1 once, shot 2 once: shot 1 NOT made again
+
+
+def test_use_original_photo_is_used_in_the_result(monkeypatch):
+    """She tapped "Use my original": the scenes look at her photo, not the upgraded copy."""
+    seen = []
+
+    def remember(prompt, references, out_path, aspect_ratio="9:16"):
+        seen.append(references)
+        Image.new("RGB", (448, 768), "gold").save(out_path)
+        return 0
+
+    with new_session() as session:
+        order = approved_video_order(session, "standard", 5)
+        upgraded = rows_of_kind(session, order.id, "upgraded_photo")[0]
+        upgraded.use_original = True
+        session.add(upgraded)
+        session.commit()
+
+        monkeypatch.setattr(image_maker, "make_image", remember)
+        result_maker.make_result(session, order)
+
+    names = [path.name for path in seen[0]]
+    assert names == ["preview_1.png", "photo_1.png"]

@@ -167,6 +167,38 @@ def join(clip_paths, clip_seconds, out_path):
     return total - FADE_SECONDS * (len(clip_paths) - 1)
 
 
+def join_without_fades(clip_paths, out_path):
+    """Join clips one after the other with a hard cut (no fade). The length stays the sum.
+
+    Used for Pro videos: AI shots cannot be made longer afterwards, so a fade would
+    cut time off the video she paid for.
+    """
+    if len(clip_paths) == 1:
+        shutil.copy(clip_paths[0], out_path)
+        return
+
+    command = ["ffmpeg", "-nostdin", "-y", "-v", "error"]
+    for clip in clip_paths:
+        command = command + ["-i", str(clip)]
+
+    # Make every clip the same speed and size first, then "concat" puts them one after the other.
+    steps = []
+    labels = ""
+    for number in range(len(clip_paths)):
+        steps.append(f"[{number}:v]scale={settings.VIDEO_WIDTH}:{settings.VIDEO_HEIGHT},setsar=1,"
+                     f"fps={settings.FPS},format=yuv420p[c{number}]")
+        labels = labels + f"[c{number}]"
+    steps.append(f"{labels}concat=n={len(clip_paths)}:v=1:a=0[joined]")
+
+    command = command + [
+        "-filter_complex", ";".join(steps),
+        "-map", "[joined]",
+        "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
+        str(out_path),
+    ]
+    run_ffmpeg(command)
+
+
 # --- Text and music --------------------------------------------------------------
 
 def add_texts(video_path, texts, out_path):
