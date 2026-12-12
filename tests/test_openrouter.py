@@ -381,3 +381,18 @@ def test_price_list_needs_no_key(monkeypatch):
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "")
     prices = openrouter.get_prices(client=fake_client(price_list_server([])))
     assert "google/gemini-3.1-flash-lite" in prices
+
+
+# --- Card #11: chat_json can turn strict mode off ---------------------------
+
+def test_chat_json_can_turn_strict_off():
+    """The director sends strict=False: the AI follows the shape, and Pydantic checks it."""
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return good_answer("{}")
+
+    openrouter.chat_json(model="m1", system="S", text="T", images=[], schema={},
+                         strict=False, client=fake_client(handler))
+    assert seen["body"]["response_format"]["json_schema"]["strict"] is False

@@ -2,9 +2,11 @@
 
 Card: `kanban-md show 9` · Date: 12 Dec 2026 · Status: done
 
+> **Moved in card #11:** the shapes and `check_questions()` now live in `app/services/director_shapes.py` (was `director.py`). `director.py` now holds the director's 4 AI jobs. See the task-11 note.
+
 ## In short
 
-- New file [app/services/director.py](../../app/services/director.py) with **6 shapes** (Pydantic classes): `Question`, `QuestionList`, `TextItem`, `Picture`, `Shot`, `Plan`.
+- New file [app/services/director_shapes.py](../../app/services/director_shapes.py) with **6 shapes** (Pydantic classes): `Question`, `QuestionList`, `TextItem`, `Picture`, `Shot`, `Plan`.
 - A shape says exactly what the AI director's answer must look like. If the AI sends something wrong, it is **caught at once**.
 - No AI runs yet. Cards #10 (fake director) and #11 (real director) fill these shapes.
 
@@ -14,7 +16,7 @@ Card: `kanban-md show 9` · Date: 12 Dec 2026 · Status: done
 
 | File | New? | What it is | Lines |
 |---|---|---|---|
-| [app/services/director.py](../../app/services/director.py) | new | The 6 shapes. **Read this first.** | 86 |
+| [app/services/director_shapes.py](../../app/services/director_shapes.py) | new | The 6 shapes. **Read this first.** | 86 |
 | [tests/test_director.py](../../tests/test_director.py) | new | 14 tests | 123 |
 
 ---
@@ -132,7 +134,7 @@ In normal Python, a list as a default is shared by all objects (a classic bug). 
 
 ```bash
 .venv/bin/python -c "
-from app.services.director import Question, Plan
+from app.services.director_shapes import Question, Plan
 q = Question(id='q1', text='Where should the bottle be?', type='choice', options=['Gold studio', 'Roses'], default='Roses')
 print(q)
 print(Plan.model_json_schema()['required'])     # the fields the AI must always send

@@ -1,143 +1,182 @@
 """
-director.py — the AI director.
+director.py — the AI director's 4 jobs.
 
-The director looks at her photo and words, asks her a few questions,
-then writes the plan for the image or video and the prompts for the other models.
+The director looks at her photo and the order, asks her questions, then writes
+the plan and the prompts for the image model. Its instructions are plain text
+files in prompts/ (so you can improve them without touching Python).
 
-This card (#9) only describes the SHAPES of what the director sends back.
-Each shape is a Pydantic class. When the AI answers with JSON, we turn it
-into these classes. If the AI sends something wrong (a missing field, an
-unknown question type), Pydantic stops it at once with a ValidationError.
+    questions, cost = ask_questions(order, photos)
+    plan, cost      = write_plan(order, photos)
+    prompt, cost    = write_image_prompt(order, photos, changes)
+    new_plan, cost  = apply_changes(order, plan, changes, photos)
 
-    question_list = QuestionList.model_validate(answer_from_ai)   # a dict → checked classes
-    plan = Plan.model_validate(answer_from_ai)
+Which director runs is a setting:
+    DIRECTOR_ENGINE=fake        → fake_ai.py: fixed answers, cost 0 (the default)
+    DIRECTOR_ENGINE=openrouter  → the real AI (settings.DIRECTOR_MODEL)
 
-It also has check_questions() (card #10): the rules every question list
-must follow before Rina sees it.
+When the AI's answer is bad (not JSON, or the wrong shape), we ask ONE more time.
+If it is bad again:
+    - questions → Rina gets the hand-made questions (fallback_questions.py)
+    - other jobs → DirectorError with a simple message
 
-Card #11 adds the director's real AI jobs: ask_questions, write_plan, and more.
+A network problem (OpenRouterError) is NOT retried here. It is passed on,
+and Celery waits and tries again later (card #24).
 """
-from typing import Literal
+from pydantic import ValidationError
 
-from pydantic import BaseModel
+from app import order_flow
+from app.config import PROMPTS_DIR, settings
+from app.services import fake_ai, fallback_questions, openrouter
+from app.services.director_shapes import ImagePrompt, Plan, QuestionList, check_questions
+
+# How many times we ask the AI before we give up: the first try + one more.
+TRIES = 2
+
+# The short message sent with the photos. The real instructions are in the prompt file.
+USER_MESSAGE = "Here are the product photos. Follow the instructions and answer in JSON only."
 
 
-# --- Questions --------------------------------------------------------------
+class DirectorError(Exception):
+    """The director could not do its job, even after asking twice."""
 
-class Question(BaseModel):
-    """One question for the customer. React draws the right input from `type`.
 
-    type     React shows
-    choice   chips, pick one         default = one word, for example "Gold studio"
-    multi    chips, pick many        default = a list, for example ["Roses", "Gold"]
-    yesno    a toggle                default = True or False
-    text     a small text box        default = a word or ""
-    photo    an upload button        no default (she can always skip it). Video only.
+# --- The 4 jobs ---------------------------------------------------------------
+
+def ask_questions(order, photos):
+    """5 or 6 questions for Rina. Return (questions, cost)."""
+    if settings.DIRECTOR_ENGINE == "fake":
+        return fake_ai.ask_questions(order, photos)
+
+    is_video = order_flow.is_video(order)
+    values = order_values(order, changes=None, plan=None)
+    total_cost = 0
+
+    for attempt in range(TRIES):
+        question_list, cost = ask_once("ask_questions", values, photos, QuestionList)
+        total_cost = total_cost + cost
+        # A good answer must have the right shape AND follow the rules.
+        if question_list is not None and check_questions(question_list.questions, is_video):
+            return question_list.questions, total_cost
+
+    # Bad twice: use the hand-made questions, so she never sees a broken form.
+    questions = fallback_questions.for_category(order.category, is_video)
+    return questions, total_cost
+
+
+def write_plan(order, photos):
+    """The plan for the image or video. Return (plan, cost)."""
+    if settings.DIRECTOR_ENGINE == "fake":
+        return fake_ai.write_plan(order, photos)
+
+    values = order_values(order, changes=None, plan=None)
+    return ask_with_one_more_try("write_plan", values, photos, Plan)
+
+
+def write_image_prompt(order, photos, changes):
+    """One prompt for the image model (the preview, or the final image). Return (text, cost)."""
+    if settings.DIRECTOR_ENGINE == "fake":
+        return fake_ai.write_image_prompt(order, photos, changes)
+
+    values = order_values(order, changes=changes, plan=None)
+    answer, cost = ask_with_one_more_try("image_prompt", values, photos, ImagePrompt)
+    return answer.prompt, cost
+
+
+def apply_changes(order, plan, changes, photos):
+    """A new plan with her change. Return (new plan, cost)."""
+    if settings.DIRECTOR_ENGINE == "fake":
+        return fake_ai.apply_changes(order, plan, changes, photos)
+
+    values = order_values(order, changes=changes, plan=plan)
+    return ask_with_one_more_try("apply_changes", values, photos, Plan)
+
+
+# --- Asking the AI ----------------------------------------------------------
+
+def ask_with_one_more_try(prompt_name, values, photos, shape):
+    """Ask the AI. If the answer is bad, ask once more. Bad twice → DirectorError."""
+    total_cost = 0
+    for attempt in range(TRIES):
+        answer, cost = ask_once(prompt_name, values, photos, shape)
+        total_cost = total_cost + cost
+        if answer is not None:
+            return answer, total_cost
+
+    raise DirectorError("The director could not plan this. Please try again.")
+
+
+def ask_once(prompt_name, values, photos, shape):
+    """Ask the AI one time. Return (the checked answer, cost), or (None, cost) if it was bad.
+
+    shape is the Pydantic class the answer must fit, for example Plan.
     """
-    id: str                                                   # for example "q1"
-    text: str                                                 # the question, in her language
-    type: Literal["choice", "multi", "yesno", "text", "photo"]
-    options: list[str] = []                                   # only for choice and multi
-    default: str | list[str] | bool | None = None             # the answer if she skips it
+    system = fill_prompt(load_prompt(prompt_name), values)
+
+    # 1. Ask. strict=False: the AI follows the shape, and Pydantic checks it below.
+    try:
+        answer_dict, cost = openrouter.chat_json(
+            model=settings.DIRECTOR_MODEL,
+            system=system,
+            text=USER_MESSAGE,
+            images=photos,
+            schema=shape.model_json_schema(),
+            strict=False,
+        )
+    except openrouter.BadAnswerError:
+        return None, 0                 # not JSON at all (OpenRouter does not tell us the cost here)
+
+    # 2. Check the shape.
+    try:
+        answer = shape.model_validate(answer_dict)
+    except ValidationError:
+        return None, cost              # JSON, but the wrong shape
+
+    return answer, cost
 
 
-class QuestionList(BaseModel):
-    """The AI's whole answer when it asks questions.
+# --- The prompt files -------------------------------------------------------
 
-    The AI must answer with ONE JSON object, not a bare list, so the
-    questions sit inside it:  {"questions": [ {...}, {...} ]}
+def load_prompt(name):
+    """Read prompts/<name>.txt, for example prompts/write_plan.txt."""
+    path = PROMPTS_DIR / f"{name}.txt"
+    return path.read_text()
+
+
+def fill_prompt(template, values):
+    """Put the order's values into the {slots} of a prompt.
+
+    Example: "Category: {category}" with values {"category": "perfume"}
+             becomes "Category: perfume".
     """
-    questions: list[Question]
+    filled = template
+    for name in values:
+        slot = "{" + name + "}"
+        filled = filled.replace(slot, values[name])
+    return filled
 
 
-# --- The plan ----------------------------------------------------------------
-
-class TextItem(BaseModel):
-    """One line of text our code draws on the image or video (never the AI, D42).
-    Example: "Eid offer 30% off" at the bottom, size 56."""
-    text: str
-    place: Literal["top", "center", "bottom"]
-    size: int                                                 # font size in pixels
-
-
-class Picture(BaseModel):
-    """One picture the image model will make.
-
-    It is the final image (Image), a scene picture (Standard video),
-    or the start picture of a shot (Pro video).
-    """
-    id: str                                                   # for example "p1"
-    prompt: str                                               # what to draw, for the image model
-    seconds: float = 0                                        # Standard video: how long it is shown
-    effect: str = ""                                          # Standard video: "zoom_in", "pan_left"...
+def order_values(order, changes, plan):
+    """All the values the prompt files may use, as text."""
+    return {
+        "product_name": order.product_name or "(not given)",
+        "description": order.description or "(not given)",
+        "category": order.category,
+        "occasion": order.occasion,
+        "place": order.place,
+        "output_type": order.output_type,
+        "quality": order.quality or "(not a video)",
+        "length_seconds": str(order.length_seconds) if order.length_seconds else "(not a video)",
+        "answers": answers_as_text(order.answers),
+        "changes": changes or "(none)",
+        "plan": plan.model_dump_json(indent=2) if plan else "(none)",
+    }
 
 
-class Shot(BaseModel):
-    """One moving clip of a Pro video. It starts from one picture."""
-    id: str                                                   # for example "s1"
-    picture_id: str                                           # which Picture it starts from
-    video_prompt: str                                         # how it moves, for the video model
-    seconds: float
-
-
-class Plan(BaseModel):
-    """The whole plan for one image or video."""
-    plan_text: str                                            # plain words for the customer
-    pictures: list[Picture]
-    shots: list[Shot] = []                                    # Pro video only
-    texts: list[TextItem] = []                                # ads only: name, price, offer...
-    music: bool                                               # no default: the AI must always say
-
-
-# --- The rules for a question list (spec 9.1) --------------------------------
-
-# How many questions the director must ask (D66). Later these can become settings.
-MIN_QUESTIONS = 5
-MAX_QUESTIONS = 6
-# How many chips a choice or multi question may have.
-MIN_OPTIONS = 2
-MAX_OPTIONS = 6
-
-
-def check_questions(questions, is_video):
-    """True if the question list follows every rule. False if any rule is broken.
-
-    The rules:
-      1. 5 or 6 questions
-      2. no empty question text
-      3. no repeated ids, and no repeated question texts
-      4. choice and multi have 2 to 6 options
-      5. every question except "photo" has a default
-      6. "photo" questions only for videos
-    """
-    # Rule 1
-    if len(questions) < MIN_QUESTIONS or len(questions) > MAX_QUESTIONS:
-        return False
-
-    seen_ids = []
-    seen_texts = []
-    for question in questions:
-        # Rule 2 (strip() removes spaces, so "   " counts as empty)
-        if question.text.strip() == "":
-            return False
-
-        # Rule 3
-        if question.id in seen_ids or question.text in seen_texts:
-            return False
-        seen_ids.append(question.id)
-        seen_texts.append(question.text)
-
-        # Rule 4
-        if question.type == "choice" or question.type == "multi":
-            if len(question.options) < MIN_OPTIONS or len(question.options) > MAX_OPTIONS:
-                return False
-
-        # Rule 5
-        if question.type != "photo" and question.default is None:
-            return False
-
-        # Rule 6
-        if question.type == "photo" and not is_video:
-            return False
-
-    return True
+def answers_as_text(answers):
+    """Her answers, one per line. Example: "q1: Gold studio"."""
+    if not answers:
+        return "(none)"
+    lines = []
+    for question_id in answers:
+        lines.append(f"{question_id}: {answers[question_id]}")
+    return "\n".join(lines)

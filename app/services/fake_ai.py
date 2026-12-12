@@ -11,7 +11,7 @@ director (card #11). Each job returns (result, cost), and the cost is always 0.
 The real director uses it when the setting says so:   DIRECTOR_ENGINE=fake
 """
 from app import order_flow
-from app.services.director import Picture, Plan, Question, Shot, TextItem
+from app.services.director_shapes import Picture, Plan, Question, Shot, TextItem
 
 # Standard video: the camera moves for each scene picture, in this order.
 EFFECTS = ["zoom_in", "pan_left", "zoom_out"]

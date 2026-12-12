@@ -9,10 +9,12 @@ so a wrong answer is caught at once instead of breaking something later.
 import pytest
 from pydantic import ValidationError
 
+from app.config import settings
 from app.models import Order
-from app.services import fake_ai
-from app.services.director import (Picture, Plan, Question, QuestionList, Shot, TextItem,
-                                   check_questions)
+from app.services import director, fake_ai, fallback_questions, openrouter
+from app.services.director_shapes import (Picture, Plan, Question, QuestionList, Shot, TextItem,
+                                          check_questions)
+from app.services.openrouter import BadAnswerError, OpenRouterError
 
 
 # --- Card #9: the shapes ----------------------------------------------------
@@ -290,3 +292,170 @@ def test_apply_changes_does_not_change_the_old_plan():
     old_prompt = plan.pictures[0].prompt
     fake_ai.apply_changes(order, plan, "use roses instead", photos=[])
     assert plan.pictures[0].prompt == old_prompt
+
+
+# --- Card #11: the real director (with a FAKE OpenRouter) ---------------------
+# These tests set DIRECTOR_ENGINE="openrouter", but replace openrouter.chat_json
+# with a small fake function. So no internet and no cost.
+
+
+def good_questions_dict():
+    """What a good AI answer looks like for ask_questions."""
+    questions = []
+    for question in five_good_questions():
+        questions.append(question.model_dump())
+    return {"questions": questions}
+
+
+def good_plan_dict():
+    return {"plan_text": "A square picture.", "pictures": [{"id": "p1", "prompt": "Bottle on roses"}],
+            "music": False}
+
+
+class FakeChat:
+    """A fake OpenRouter. Its chat_json() gives back the answers in `answers`,
+    one per call, and remembers every call in `calls`.
+    An answer can also be an error: then chat_json() raises it."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+
+    def chat_json(self, model, system, text, images, schema, strict=True, client=None):
+        self.calls.append({"model": model, "system": system, "text": text, "strict": strict})
+        answer = self.answers[len(self.calls) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, 0.001
+
+
+def use_fake_chat(monkeypatch, answers):
+    """Switch to the real director, but with a fake chat_json."""
+    monkeypatch.setattr(settings, "DIRECTOR_ENGINE", "openrouter")
+    fake = FakeChat(answers)
+    monkeypatch.setattr(openrouter, "chat_json", fake.chat_json)   # use the fake instead
+    return fake
+
+
+def test_fake_engine_uses_fake_ai():
+    """With DIRECTOR_ENGINE=fake (the test default), no chat_json call is made."""
+    questions, cost = director.ask_questions(video_order(), photos=[])
+    assert len(questions) == 6
+    assert cost == 0
+
+
+def test_good_questions_first_try(monkeypatch):
+    fake = use_fake_chat(monkeypatch, [good_questions_dict()])
+    questions, cost = director.ask_questions(image_order(), photos=[])
+    assert len(questions) == 5
+    assert cost == 0.001
+    assert len(fake.calls) == 1
+    assert fake.calls[0]["model"] == settings.DIRECTOR_MODEL
+    assert fake.calls[0]["strict"] is False
+
+
+def test_good_json_on_second_try_works(monkeypatch):
+    fake = use_fake_chat(monkeypatch, [{"wrong": 1}, good_questions_dict()])
+    questions, cost = director.ask_questions(image_order(), photos=[])
+    assert len(questions) == 5
+    assert len(fake.calls) == 2
+    assert cost == 0.002                        # both calls are paid for
+
+
+def test_bad_questions_twice_use_fallback(monkeypatch):
+    fake = use_fake_chat(monkeypatch, [{"wrong": 1}, {"wrong": 1}])
+    questions, cost = director.ask_questions(image_order(), photos=[])
+    assert len(fake.calls) == 2                 # asked exactly twice
+    assert questions == fallback_questions.for_category("perfume", is_video=False)
+
+
+def test_questions_that_fail_the_rules_twice_use_fallback(monkeypatch):
+    """Good JSON, but only 2 questions: it breaks rule 1, so it counts as bad."""
+    too_few = {"questions": good_questions_dict()["questions"][:2]}
+    use_fake_chat(monkeypatch, [too_few, too_few])
+    questions, cost = director.ask_questions(image_order(), photos=[])
+    assert questions == fallback_questions.for_category("perfume", is_video=False)
+
+
+def test_not_json_twice_uses_fallback(monkeypatch):
+    use_fake_chat(monkeypatch, [BadAnswerError("not JSON"), BadAnswerError("not JSON")])
+    questions, cost = director.ask_questions(image_order(), photos=[])
+    assert questions == fallback_questions.for_category("perfume", is_video=False)
+
+
+def test_network_error_is_not_retried_by_the_director(monkeypatch):
+    """No internet is Celery's job (it waits and retries). The director passes it on."""
+    fake = use_fake_chat(monkeypatch, [OpenRouterError("no internet")])
+    with pytest.raises(OpenRouterError):
+        director.ask_questions(image_order(), photos=[])
+    assert len(fake.calls) == 1
+
+
+def test_good_plan(monkeypatch):
+    use_fake_chat(monkeypatch, [good_plan_dict()])
+    plan, cost = director.write_plan(image_order(), photos=[])
+    assert plan.pictures[0].prompt == "Bottle on roses"
+
+
+def test_bad_plan_twice_raises_director_error(monkeypatch):
+    fake = use_fake_chat(monkeypatch, [{"wrong": 1}, {"wrong": 1}])
+    with pytest.raises(director.DirectorError) as error:
+        director.write_plan(image_order(), photos=[])
+    assert len(fake.calls) == 2
+    assert "Please try again" in str(error.value)
+
+
+def test_write_image_prompt(monkeypatch):
+    fake = use_fake_chat(monkeypatch, [{"prompt": "The same bottle on a gold table"}])
+    prompt, cost = director.write_image_prompt(video_order(), photos=[], changes="gold cap")
+    assert prompt == "The same bottle on a gold table"
+    assert "gold cap" in fake.calls[0]["system"]          # her change reached the AI
+
+
+def test_apply_changes_sends_the_old_plan_and_the_change(monkeypatch):
+    fake = use_fake_chat(monkeypatch, [good_plan_dict()])
+    old_plan = Plan.model_validate(good_plan_dict())
+    new_plan, cost = director.apply_changes(image_order(), old_plan, "use roses instead", photos=[])
+    assert "use roses instead" in fake.calls[0]["system"]
+    assert "Bottle on roses" in fake.calls[0]["system"]   # the old plan was sent too
+    assert new_plan.plan_text == "A square picture."
+
+
+def test_prompt_is_filled_with_the_order(monkeypatch):
+    fake = use_fake_chat(monkeypatch, [good_questions_dict()])
+    order = video_order()
+    order.product_name = "Rose Attar"
+    director.ask_questions(order, photos=[])
+    system = fake.calls[0]["system"]
+    assert "Rose Attar" in system
+    assert "perfume" in system
+    assert "reel" in system
+
+
+def test_every_prompt_file_fills_with_no_slot_left():
+    """Every {slot} in every prompt file must be one we know how to fill."""
+    order = video_order()
+    values = director.order_values(order, changes="gold cap", plan=None)
+    for name in ["ask_questions", "image_prompt", "write_plan", "apply_changes"]:
+        filled = director.fill_prompt(director.load_prompt(name), values)
+        assert "{" not in filled, f"prompts/{name}.txt has a slot we do not fill"
+
+
+# --- The hand-made fallback questions (D29) ---------------------------------
+
+def test_every_fallback_set_passes_the_check():
+    for category in ["perfume", "clothing", "food", "other"]:
+        for is_video in [False, True]:
+            questions = fallback_questions.for_category(category, is_video)
+            assert check_questions(questions, is_video) is True, f"{category}, video={is_video}"
+
+
+def test_unknown_category_uses_other():
+    assert fallback_questions.for_category("garden tools", False) == fallback_questions.for_category("other", False)
+
+
+def test_fallback_photo_question_only_for_video():
+    image_types = [question.type for question in fallback_questions.for_category("food", False)]
+    video_types = [question.type for question in fallback_questions.for_category("food", True)]
+    assert "photo" not in image_types
+    assert "photo" in video_types
