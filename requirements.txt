@@ -8,7 +8,8 @@ python-multipart      # lets FastAPI read uploaded files
 
 # Settings and database
 pydantic-settings     # reads settings from the .env file
-sqlmodel              # Python classes that are also database tables (SQLite)
+sqlmodel              # Python classes that are also database tables
+psycopg[binary]       # lets Python talk to PostgreSQL
 
 # Background work
 celery[redis]         # runs slow work in the background; Redis keeps the waiting lines

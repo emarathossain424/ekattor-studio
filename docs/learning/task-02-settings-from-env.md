@@ -213,7 +213,7 @@ You do **not** need a `.env` file yet. Without one, the defaults are used. If yo
 
 ## 7. Different from the plan
 
-1. **`DATABASE_URL`** uses a **full path** (`sqlite:////Users/.../storage/studio.db`), not `sqlite:///storage/studio.db`. With the short path, the database file would be made in whatever folder you start Python from.
+1. ~~`DATABASE_URL` uses a full SQLite path.~~ **Changed on 10 Dec 2026:** the project now uses **PostgreSQL**, so `DATABASE_URL` is `postgresql+psycopg://localhost/ekattor`. See the task 3 note.
 2. I added **3 tests** more than the card asked for (`test_video_is_tall_9_by_16`, `test_environment_variable_wins`, `test_env_file_is_read`). They show how the settings work, which is useful for learning.
 
 ---
@@ -226,4 +226,4 @@ You do **not** need a `.env` file yet. Without one, the defaults are used. If yo
 
 ## Next card
 
-**#3 — Order table in SQLite.** You will turn a Python class into a database table, and save and load an order.
+**#3 — Order table in the database.** You will turn a Python class into a database table, and save and load an order.

@@ -12,6 +12,10 @@ Product photo in, ad or video out. The customer never writes a prompt.
 | The design | [docs/superpowers/specs/2026-12-09-generation-api-design.md](docs/superpowers/specs/2026-12-09-generation-api-design.md) |
 | The build plan | [docs/superpowers/plans/2026-12-09-generation-api.md](docs/superpowers/plans/2026-12-09-generation-api.md) |
 | The task board | run `kanban-md tui` (cards are in `kanban/tasks/`) |
+| The screens (Figma) | [Ekattor Studio in Figma](https://www.figma.com/design/48KBqKKolimZvuYkjLmeFC/Ekattor-Studio) |
+| Colors, fonts, components | [docs/DESIGN.md](docs/DESIGN.md) |
+| What the product is and who it is for | [docs/PRODUCT.md](docs/PRODUCT.md) |
+| Every decision and why | [docs/decision-log.md](docs/decision-log.md) |
 
 ## The old version
 

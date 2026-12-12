@@ -54,7 +54,12 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
 
     # --- Where we save things ----------------------------------------
-    DATABASE_URL: str = f"sqlite:///{PROJECT_DIR / 'storage' / 'studio.db'}"
+    # PostgreSQL. Format: postgresql+psycopg://USER:PASSWORD@HOST:PORT/DATABASE
+    # On this Mac, no user or password is needed, so the short form works.
+    DATABASE_URL: str = "postgresql+psycopg://localhost/ekattor"
+    # Tests use a SEPARATE database. Tests delete everything in it, so never
+    # point this to a database with real data.
+    TEST_DATABASE_URL: str = "postgresql+psycopg://localhost/ekattor_test"
     STORAGE_DIR: Path = PROJECT_DIR / "storage"   # photos and results
 
     # --- React app addresses that may call this API (CORS) -----------

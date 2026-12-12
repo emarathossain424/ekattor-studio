@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Studio: system flow and seller journey</title>
+<style>
+  :root{
+    --earth:#A3402A; --earth-deep:#7E2E1D; --earth-soft:#F3DDD3; --floor:#F5EDE6; --rice:#fff;
+    --line:#E6D6C8; --line-strong:#D4BFAE; --turmeric:#F2B825; --turmeric-ink:#3A2508;
+    --leaf:#1F6B52; --leaf-soft:#E2F0E9; --ink:#2B1A14; --ink-soft:#6B5649;
+    --ai:#FCEBD0; --ai-line:#E0A64B; --code:#E2F0E9; --code-line:#7DB39C; --her:#fff; --her-line:#D4BFAE;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--floor);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif}
+  header{background:var(--earth);color:#FBEFE3;padding:28px 32px}
+  header h1{margin:0;font-size:1.7rem;letter-spacing:-.02em}
+  header p{margin:6px 0 0}
+  nav{display:flex;gap:8px;padding:12px 32px;background:var(--earth-deep);position:sticky;top:0;z-index:5}
+  nav a{color:#FBEFE3;text-decoration:none;font-weight:600;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.08)}
+  nav a:hover{background:rgba(255,255,255,.18)}
+  main{max-width:1100px;margin:0 auto;padding:24px 24px 80px}
+  h2{font-size:1.4rem;margin:36px 0 6px;letter-spacing:-.01em}
+  .sub{color:var(--ink-soft);margin:0 0 18px}
+  .legend{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 20px}
+  .chip{display:inline-flex;align-items:center;gap:6px;font-size:.85rem;font-weight:600;padding:4px 10px;border-radius:999px;border:1.5px solid}
+  .chip.her{background:var(--her);border-color:var(--her-line)}
+  .chip.ai{background:var(--ai);border-color:var(--ai-line)}
+  .chip.code{background:var(--code);border-color:var(--code-line)}
+  .chip.pay{background:var(--turmeric);border-color:var(--turmeric);color:var(--turmeric-ink)}
+
+  /* flow */
+  .flow{display:flex;flex-direction:column;align-items:center}
+  .stage{width:100%;max-width:760px}
+  .stage-title{font-size:.78rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--earth);margin:4px 0 6px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+  .box{flex:1 1 200px;border:2px solid;border-radius:12px;padding:12px 14px;background:#fff;position:relative}
+  .box.her{border-color:var(--her-line)}
+  .box.ai{background:var(--ai);border-color:var(--ai-line)}
+  .box.code{background:var(--code);border-color:var(--code-line)}
+  .box h3{margin:0 0 4px;font-size:1rem}
+  .box p,.box li{margin:0;font-size:.9rem;color:var(--ink-soft)}
+  .box ul{margin:4px 0 0;padding-left:18px}
+  .d{font-size:.72rem;font-weight:700;color:var(--earth);background:var(--earth-soft);border-radius:6px;padding:2px 8px;margin-left:4px;white-space:nowrap}
+  .pay{display:inline-block;font-size:.75rem;font-weight:700;background:var(--turmeric);color:var(--turmeric-ink);border-radius:6px;padding:3px 9px;margin-top:8px}
+  .free{display:inline-block;font-size:.75rem;font-weight:700;background:var(--leaf);color:#fff;border-radius:6px;padding:3px 9px;margin-top:8px}
+  .arrow{height:34px;width:2px;background:var(--line-strong);position:relative;margin:4px 0}
+  .arrow::after{content:"";position:absolute;bottom:-2px;left:-6px;border:7px solid transparent;border-top:9px solid var(--line-strong);border-bottom:0}
+  .arrow span{position:absolute;left:14px;top:6px;font-size:.78rem;color:var(--ink-soft);white-space:nowrap}
+  .loop{font-size:.82rem;color:var(--earth-deep);background:var(--earth-soft);border-radius:8px;padding:6px 10px;margin-top:8px}
+  .videoonly{border-style:dashed}
+  .tag{font-size:.7rem;font-weight:700;background:var(--ink);color:#fff;border-radius:5px;padding:2px 8px;margin-left:4px}
+
+  /* journey */
+  .journey{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+  .step{background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+  .step .num{width:28px;height:28px;border-radius:50%;background:var(--earth);color:#fff;font-weight:700;display:grid;place-items:center;font-size:.9rem}
+  .step h3{margin:0;font-size:1rem}
+  .phone{background:var(--floor);border:1.5px solid var(--line-strong);border-radius:10px;padding:10px;font-size:.82rem;line-height:1.45}
+  .phone .btn{display:inline-block;background:var(--turmeric);color:var(--turmeric-ink);font-weight:700;border-radius:8px;padding:5px 12px;margin-top:6px}
+  .phone .c{display:inline-block;border:1px solid var(--line-strong);background:#fff;border-radius:999px;padding:3px 10px;margin:3px 3px 0 0}
+  .phone .c.on{background:var(--earth);color:#fff;border-color:var(--earth)}
+  .feel{font-size:.85rem;color:var(--ink-soft)}
+  .feel b{color:var(--ink)}
+  .credits{font-size:.8rem;font-weight:700;color:var(--turmeric-ink)}
+  .note{background:#fff;border:1.5px solid var(--line-strong);border-radius:12px;padding:12px 16px;margin:16px 0;font-size:.92rem}
+  table{border-collapse:collapse;width:100%;background:#fff;border-radius:10px;overflow:hidden;font-size:.9rem}
+  th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line)}
+  th{background:var(--earth-soft)}
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Studio: system flow and seller journey</h1>
+  <p>Built from decision-log.md (D27 to D46), 10 Dec 2026. Onboarding and dashboard added (D48, D49).</p>
+</header>
+<nav><a href="#start">0. Onboarding + dashboard</a><a href="#flow">1. System flow</a><a href="#journey">2. Seller journey</a><a href="#money">3. Where credits move</a></nav>
+<main>
+
+<section id="start">
+<h2>0. Onboarding and dashboard</h2>
+<p class="sub">Only 3 things are required. Everything else is asked later, when it is first needed.</p>
+<div class="flow">
+  <div class="stage"><div class="stage-title">Onboarding <span class="d">D48</span></div>
+    <div class="row">
+      <div class="box her"><h3>1. Phone + SMS code</h3><p>Required.</p></div>
+      <div class="box her"><h3>2. Shop name</h3><p>Required. Logo optional: our code takes 2 shop colors from it.</p></div>
+      <div class="box her"><h3>3. What do you sell?</h3><p>Required. Pick one or more, or "Other". Product types optional.</p></div>
+      <div class="box her"><h3>4. Shop details</h3><p>Skippable: shop phone, colors, caption language, delivery charge, cash on delivery.</p></div>
+    </div></div>
+  <div class="arrow"></div>
+  <div class="stage"><div class="stage-title">Dashboard <span class="d">D49</span></div>
+    <div class="row">
+      <div class="box code"><h3>Credits and plan</h3><p>Credits left, plan, reset date, top-ups, Recharge. No free trial (D53).</p></div>
+      <div class="box her"><h3>Get started (4)</h3><p>Create your shop · Make your first image · Add logo and shop phone · Make your first video. Hides when done.</p></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div class="box her"><h3>Tools</h3><p>Make an image · Make a video · Campaign <span class="d">D37</span></p></div>
+      <div class="box her"><h3>Recent posts</h3><p>"Use again" and "See all" <span class="d">D11</span></p></div>
+    </div></div>
+</div>
+</section>
+
+<section id="flow">
+<h2>1. System flow (what happens behind the screen)</h2>
+<p class="sub">One flow for Image, Video and Campaign. Dashed boxes happen for Video, and for Campaign only when a video place is ticked (D67).</p>
+<div class="legend">
+  <span class="chip her">She does it</span>
+  <span class="chip ai">AI runs (costs credits)</span>
+  <span class="chip code">Our code (free, no AI)</span>
+  <span class="chip pay">Credits taken</span>
+</div>
+
+<div class="flow">
+  <div class="stage">
+    <div class="stage-title">Step 1 · Pick the tool</div>
+    <div class="row">
+      <div class="box her"><h3>Dashboard <span class="d">D37</span></h3><p>[Make an image] [Make a video] [Campaign]</p></div>
+    </div>
+  </div>
+  <div class="arrow"></div>
+
+  <div class="stage">
+    <div class="stage-title">Step 2 · Upload screen</div>
+    <div class="row">
+      <div class="box her"><h3>Inputs <span class="d">D34</span></h3>
+        <ul>
+          <li>1 photo for every tool <span class="d">D64</span></li>
+          <li>Her own text, optional (Bangla or English)</li>
+          <li>Category, pre-picked from shop <span class="d">D21</span></li>
+          <li>Occasion chips, festival pre-picked only when close <span class="d">D33</span></li>
+          <li>Where will you use it: place cards, one place (Campaign: several) <span class="d">D9 D38 D70</span></li>
+          <li>Video: Standard or Pro (3 s sample), length 5, 8 or 10 s. Campaign: only if a video place is ticked <span class="d">D41 D67</span></li>
+          <li>Total cost shown once, at the bottom: "This video costs 18 credits" <span class="d">D68 D69</span></li>
+        </ul>
+      </div>
+      <div class="box code"><h3>Balance check <span class="d">D31</span></h3><p>If her credits are less than the whole job: "This job needs 18 credits, you have 2. Recharge first."</p></div>
+    </div>
+  </div>
+  <div class="arrow"><span>she taps "Next" (1 credit, part of the total)</span></div>
+
+  <div class="stage">
+    <div class="stage-title">Step 3 · Producer reads everything</div>
+    <div class="row">
+      <div class="box ai"><h3>Producer (AI) <span class="d">D27</span></h3>
+        <p>Reads photo + her text + category + occasion + place. Checks they fit. Decides what kind of image or video is best. Writes 5 to 6 questions <span class="d">D66</span></p>
+        <span class="pay">credits taken now</span>
+      </div>
+      <div class="box code"><h3>Question check <span class="d">D29</span></h3>
+        <p>Fixed shape, right count, 2 to 6 options, no empty text, no repeats, a default on each.</p>
+        <div class="loop">Fails: ask once more. Fails again: show our hand-made questions for her category. No refund for this step.</div>
+      </div>
+    </div>
+  </div>
+  <div class="arrow"></div>
+
+  <div class="stage">
+    <div class="stage-title">Step 4 · She answers</div>
+    <div class="row">
+      <div class="box her"><h3>Questions <span class="d">D29</span></h3><p>Chips (pick one / many), yes/no toggle, short text, "Other". Every question has a default, so she can just tap Next. Link: "These questions don't fit".</p></div>
+      <div class="box her videoonly"><h3>Angle photo request <span class="tag">Video</span> <span class="d">D64</span></h3><p>Only if needed, and names the angle: "Add a close-up of the label." Always has "Skip".</p></div>
+    </div>
+  </div>
+  <div class="arrow"></div>
+
+  <div class="stage">
+    <div class="stage-title">Step 5 · Plan + preview image (Video only)</div>
+    <div class="row">
+      <div class="box code"><h3>Image skips this <span class="d">D46</span></h3><p>Answers go straight to the final image. The last button on the questions screen is "Generate" (no number, D69). Fixes happen on the result.</p></div>
+      <div class="box ai videoonly"><h3>Producer writes the plan + preview image <span class="tag">Video</span> <span class="d">D46</span></h3>
+        <p>Uses only the name, price and offer she gave <span class="d">D43</span>. Makes one picture of her real product in the video's shape and mood.</p><span class="pay">credits taken (See preview)</span></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div class="box her videoonly"><h3>One screen: her photos + plan chips + preview <span class="tag">Video</span> <span class="d">D46 D65</span></h3>
+        <p>Every upgraded photo, before and after, with "Use my original" (free). Then she checks two things: the <b>vibe</b> of the video, and that <b>her product is still her product</b> (green strawberries must not turn into ripe red ones). Box: "Want something different?" No raw prompt.</p>
+        <div class="loop">Each change: "Change · 2 more credits", then "Your total becomes 20." [Cancel] [Change] <span class="d">D45 D69</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="arrow"><span>she taps "Generate" (the rest of the total)</span></div>
+
+  <div class="stage">
+    <div class="stage-title">Step 6 · Making the result</div>
+    <div class="row">
+      <div class="box ai"><h3>Image</h3><p>Image AI makes the final picture.</p><span class="pay">credits taken</span></div>
+      <div class="box ai videoonly"><h3>Video Standard <span class="tag">Video</span></h3><p>AI makes 2 to 3 still scene pictures. FFmpeg adds zoom, slide, light, fades.</p><span class="pay">credits taken</span></div>
+      <div class="box ai videoonly"><h3>Video Pro <span class="tag">Video</span></h3><p>AI start picture per shot. Video AI makes each shot really move. Several minutes: she can leave and gets a notification <span class="d">D71</span>.</p><span class="pay">credits taken</span></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div class="box code"><h3>Text layer <span class="d">D42</span></h3><p>Name, price, offer, logo drawn by our code on top, never by the AI. Music and joining by FFmpeg.</p></div>
+      <div class="box code"><h3>If no output at all <span class="d">D31</span></h3><p>Provider charged us nothing: all generation credits back. Provider charged us: half back. Producer credits never back. Campaign: only the failed item <span class="d">D71</span>.</p></div>
+    </div>
+  </div>
+  <div class="arrow"></div>
+
+  <div class="stage">
+    <div class="stage-title">Step 7 · Result screen</div>
+    <div class="row">
+      <div class="box her"><h3>Phone preview of her place <span class="d">D9</span></h3><p>The result in the real shape, inside a Facebook or Reel frame.</p></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div class="box code"><h3>Free tweaks <span class="d">D42</span></h3><p>Edit text, "+ Add text", 3 to 4 fonts, size, shop colors and gradients. Video: swap music, music on/off, ending on/off.</p><span class="free">free</span></div>
+      <div class="box ai"><h3>Change with AI <span class="d">D45</span></h3><p>She types the change. Only the changed parts are made again.</p><span class="pay">credits</span></div>
+      <div class="box ai"><h3>Write a caption <span class="d">D36</span></h3><p>Only if she taps it. Uses product, occasion, shop phone and caption language.</p><span class="pay">credits</span></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div class="box code"><h3>Save this style <span class="d">D28</span></h3><p>Saves only the style (look, light, mood), not the product.</p><span class="free">free</span></div>
+      <div class="box ai"><h3>Make for other places <span class="d">D9</span></h3><p>Narrower crop: free. Wider AI picture: needs AI.</p></div>
+      <div class="box her"><h3>Download</h3><p>Saved in history. "Use again" later <span class="d">D11</span></p></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section id="journey">
+<h2>2. Seller journey: Rina makes an Eid video</h2>
+<p class="sub">Rina sells attar on Facebook. She already finished onboarding (category: Perfume). Eid is 2 weeks away. She has 40 credits.</p>
+
+<div class="journey">
+  <div class="step"><div class="num">1</div><h3>Opens the app</h3>
+    <div class="phone">Dashboard<br><span class="btn">Make an image</span> <span class="btn">Make a video</span> <span class="btn">Campaign</span></div>
+    <div class="feel"><b>Does:</b> taps "Make a video".<br><b>Feels:</b> clear, three big choices.</div></div>
+
+  <div class="step"><div class="num">2</div><h3>Uploads and sets up</h3>
+    <div class="phone">1 photo of the bottle (front)<br>"Eid offer, 30% off, rose attar"<br>Category: <span class="c on">Perfume</span><br>Occasion: <span class="c">Regular</span><span class="c on">Eid</span><br>Use it on: <span class="c on">Reel</span><br>Quality: <span class="c on">Standard</span><span class="c">Pro</span><br>Length: <span class="c">5 s</span><span class="c">8 s</span><span class="c on">10 s</span><br>This video costs 18 credits<br><span class="btn">Next</span></div>
+    <div class="feel"><b>Feels:</b> most things already picked for her. Eid is pre-picked because it is close. She sees the full price once.</div>
+    <div class="credits">40 → 39 credits</div></div>
+
+  <div class="step"><div class="num">3</div><h3>Waits a few seconds</h3>
+    <div class="phone">"Looking at your product..."</div>
+    <div class="feel"><b>Behind:</b> producer reads everything and writes questions. Code checks them.</div></div>
+
+  <div class="step"><div class="num">4</div><h3>Answers 5 questions</h3>
+    <div class="phone">Where should the bottle be?<br><span class="c on">Gold studio</span><span class="c">Roses</span><span class="c">Moon night</span><br>How should it move?<br><span class="c on">Slow and rich</span><span class="c">Fast promo</span><br>Show the old price crossed out?<br><span class="c on">Yes</span><span class="c">No</span><br>Add a close-up of the label <span class="c">Upload</span><span class="c">Skip</span><br><span class="btn">See preview</span></div>
+    <div class="feel"><b>Feels:</b> mostly taps. Takes the label photo when asked.</div>
+    <div class="credits">39 → 37 credits</div></div>
+
+  <div class="step"><div class="num">5</div><h3>Checks plan and preview</h3>
+    <div class="phone">Before → After: [front] ✓ [label] ✓<br>[ her bottle in a gold studio, Reel shape ]<br><span class="c">Reel 10 s</span><span class="c">Gold studio</span><span class="c">Slow</span><span class="c">Eid</span><span class="c">30% off</span><br>Want something different? [ ______ ]<br><span class="c">Change · 2 more credits</span> <span class="btn">Generate</span></div>
+    <div class="feel"><b>Feels:</b> sees her photos were not changed, sees the vibe. No new price to worry about.</div>
+    <div class="credits">37 → 22 credits</div></div>
+
+  <div class="step"><div class="num">6</div><h3>Gets the video</h3>
+    <div class="phone">[ Reel preview, 10 s ]<br>Price shows "30% off", but she wants the price too.</div>
+    <div class="feel"><b>Does:</b> taps "+ Add text", types the price, and it is placed for her. Free.</div></div>
+
+  <div class="step"><div class="num">7</div><h3>Finishes</h3>
+    <div class="phone"><span class="c">Write a caption · 1</span> <span class="c">Save this style</span> <span class="c">Download</span></div>
+    <div class="feel"><b>Does:</b> gets a caption, saves the style for next Eid post, downloads.</div>
+    <div class="credits">22 → 21 credits</div></div>
+</div>
+<p class="sub" style="margin-top:10px">Credit numbers are examples only. Real prices are parked (D2).</p>
+</section>
+
+<section id="money">
+<h2>3. Where credits move</h2>
+<table>
+  <tr><th>Moment</th><th>Credits</th><th>Rule</th></tr>
+  <tr><td>Upload screen</td><td>Total shown once, nothing taken</td><td>D68, D69</td></tr>
+  <tr><td>Producer runs (Next)</td><td>Taken quietly, never returned</td><td>D31, D69</td></tr>
+  <tr><td>See preview (video only)</td><td>Taken quietly</td><td>D46, D69</td></tr>
+  <tr><td>Preview change, Change with AI, caption</td><td>Extra, cost on the button</td><td>D36, D45, D69</td></tr>
+  <tr><td>Generate</td><td>Taken quietly (rest of the total)</td><td>D31, D69</td></tr>
+  <tr><td>One Campaign item fails</td><td>Only that item, D31 rules</td><td>D71</td></tr>
+  <tr><td>Generate gives no output at all</td><td>All back if provider charged us nothing, else half back</td><td>D31</td></tr>
+  <tr><td>Text, font, color, music, save style, "Use my original"</td><td>Free</td><td>D42, D28</td></tr>
+</table>
+<div class="note"><b>Still open before building:</b> onboarding screens (D22), digital products (D6), phone layout (D14), test Bangla text drawing (D42), test video models on real seller photos (D25), credit prices (D2).</div>
+</section>
+</main>
+</body>
+</html>
