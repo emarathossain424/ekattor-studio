@@ -11,9 +11,11 @@ from app.models import Order
 
 
 def make_order():
-    """A small helper: a new order with only the fields the customer gives."""
-    return Order(output_type="video_ad", quality="standard",
-                 description="Royal Attar is an alcohol-free attar made with oud and rose.")
+    """A small helper: a new order with the fields from the upload screen (D72)."""
+    return Order(output_type="video_ad", quality="standard", length_seconds=10,
+                 product_name="Royal Attar",
+                 description="Alcohol-free attar made with oud and rose. 12 ml, 450 taka.",
+                 category="perfume", place="reel")
 
 
 def test_order_id_is_8_chars():
@@ -88,3 +90,58 @@ def test_set_progress_changes_step_and_time():
 def test_tests_use_the_test_database():
     """conftest.py switches to the test database, so your real data is never touched."""
     assert settings.DATABASE_URL.endswith("/ekattor_test")
+
+
+# --- Card #32: the new upload screen fields (decision D72) ------------------
+
+def test_order_has_new_fields():
+    """Every field from the upload screen is saved and loaded back."""
+    order = Order(output_type="video", quality="standard", length_seconds=10,
+                  product_name="Rose Attar", description=None,
+                  category="perfume", place="reel", total_credits=18)
+
+    with new_session() as session:
+        session.add(order)
+        session.commit()
+        order_id = order.id
+
+    with new_session() as session:
+        loaded = session.get(Order, order_id)
+
+    assert loaded.product_name == "Rose Attar"
+    assert loaded.description is None
+    assert loaded.category == "perfume"
+    assert loaded.place == "reel"
+    assert loaded.quality == "standard"
+    assert loaded.length_seconds == 10
+    assert loaded.total_credits == 18
+
+
+def test_new_order_defaults():
+    """Fields the customer does not fill in get safe defaults."""
+    order = Order(output_type="image", category="clothing", place="facebook_post")
+    assert order.product_name is None      # optional
+    assert order.description is None       # optional
+    assert order.occasion == "regular"     # no festival auto-pick yet (D73)
+    assert order.quality is None           # images have no quality
+    assert order.length_seconds is None    # images have no length
+    assert order.campaign_id is None       # not part of a campaign
+    assert order.total_credits == 0
+    assert order.paid_credits == 0
+
+
+def test_description_can_be_empty():
+    """An image order with no product name and no description is saved fine."""
+    order = Order(output_type="image", category="food", place="story")
+    with new_session() as session:
+        session.add(order)
+        session.commit()
+        order_id = order.id
+    with new_session() as session:
+        assert session.get(Order, order_id).description is None
+
+
+def test_old_estimate_field_is_gone():
+    """estimated_credits was replaced by total_credits and paid_credits (D68)."""
+    order = Order(output_type="image", category="food", place="story")
+    assert not hasattr(order, "estimated_credits")
