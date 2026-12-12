@@ -4,7 +4,9 @@ openrouter.py — the ONLY file that talks to OpenRouter (the AI service).
 OpenRouter is one web address that gives us many AI models (Gemini, Claude,
 Flux...). We send a request over the internet and get an answer back.
 
-This card (#6) has one job: chat_json().
+It has 2 main jobs:
+
+1. chat_json()  (card #6)
     Send text (and maybe photos) to a model, get JSON back, and the real cost.
 
     answer, cost = chat_json(
@@ -17,12 +19,26 @@ This card (#6) has one job: chat_json().
     # answer = {"questions": [...]}   (a Python dict)
     # cost   = 0.0013                 (US dollars)
 
-Cards #7 and #8 add make_image() and get_prices() to this file.
+2. make_image()  (card #7)
+    Ask an image model for a picture, save it as a PNG file, return the real cost.
+
+    cost = make_image(
+        model=settings.IMAGE_MODEL,
+        api=settings.IMAGE_API,       # "images" (Flux, Seedream) or "chat" (Gemini)
+        prompt="The same bottle on a gold table, warm light",
+        references=[Path("storage/orders/a1b2c3d4/photo_1.png")],
+        out_path=Path("storage/orders/a1b2c3d4/preview_1.png"),
+        aspect_ratio="9:16",
+    )
+
+Card #8 adds get_prices() to this file.
 """
 import base64
+import io
 import json
 
 import httpx
+from PIL import Image
 
 from app.config import settings
 
@@ -31,11 +47,20 @@ API_URL = "https://openrouter.ai/api/v1"
 
 # How long we wait for an answer before we give up (in seconds).
 CHAT_TIMEOUT = 120
+IMAGE_TIMEOUT = 300          # making a picture is slower
 
 
 class OpenRouterError(Exception):
     """OpenRouter did not answer, or answered with an error (network, server, key).
-    Trying again later may work. Celery tries again by itself (card #24)."""
+    Trying again later may work. Celery tries again by itself (card #24).
+
+    status_code is the web error number (for example 400 or 500), or None
+    when there was no answer at all (no internet).
+    """
+
+    def __init__(self, message, status_code=None):
+        super().__init__(message)          # the normal Exception keeps the message
+        self.status_code = status_code     # and we also keep the error number
 
 
 class BadAnswerError(Exception):
@@ -140,7 +165,8 @@ def post_to_openrouter(path, body, timeout, client=None):
 
     # 200 means "OK". Anything else is an error (for example 401 = wrong key, 500 = server broke).
     if response.status_code != 200:
-        raise OpenRouterError(f"The AI service did not answer (error {response.status_code}). Please try again.")
+        raise OpenRouterError(f"The AI service did not answer (error {response.status_code}). Please try again.",
+                              status_code=response.status_code)
 
     return response.json()
 
@@ -154,3 +180,154 @@ def read_cost(answer):
     if cost is None:
         return 0
     return float(cost)
+
+
+# ===========================================================================
+# Card #7: make_image()
+# ===========================================================================
+
+def make_image(model, api, prompt, references, out_path, aspect_ratio=None, client=None):
+    """Ask an image model for one picture. Save it to out_path as PNG. Return the cost in $.
+
+    model         which image model, for example settings.IMAGE_MODEL
+    api           "images" (Flux, Seedream) or "chat" (Gemini), from settings.IMAGE_API
+    prompt        what to draw, written by the director
+    references    photos the model must look at (her product), can be empty
+    out_path      where to save the PNG file
+    aspect_ratio  the shape, for example "9:16" (tall) or "1:1" (square). None = model's default
+    client        only for tests: a fake httpx client. Leave it out in real code.
+    """
+    # 1. Build the request for the right address.
+    if api == "images":
+        path = "/images"
+        body = make_images_body(model, prompt, references, aspect_ratio)
+    elif api == "chat":
+        path = "/chat/completions"
+        body = make_chat_image_body(model, prompt, references, aspect_ratio)
+    else:
+        raise ValueError(f'IMAGE_API must be "images" or "chat", not "{api}".')
+
+    # 2. Send it. If the model refuses the shape, try once without it.
+    answer = post_with_shape_fallback(path, body, client)
+
+    # 3. Find the picture in the answer, and save it as a PNG file.
+    if api == "images":
+        image_source = find_image_in_images_answer(answer)
+    else:
+        image_source = find_image_in_chat_answer(answer)
+    save_image_as_png(image_source, out_path, client)
+
+    # 4. Return the real cost.
+    return read_cost(answer)
+
+
+def make_images_body(model, prompt, references, aspect_ratio):
+    """The request body for POST /images (Flux, Seedream)."""
+    body = {
+        "model": model,
+        "prompt": prompt,
+        "n": 1,                              # one picture
+        "response_format": "b64_json",       # send the picture as base64 text
+    }
+    if references:
+        body["input_references"] = []
+        for photo in references:
+            body["input_references"].append({"type": "image_url", "image_url": {"url": image_to_data_url(photo)}})
+    if aspect_ratio:
+        body["aspect_ratio"] = aspect_ratio
+    return body
+
+
+def make_chat_image_body(model, prompt, references, aspect_ratio):
+    """The request body for POST /chat/completions when we want a picture back (Gemini)."""
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": make_user_content(prompt, references)}],
+        "modalities": ["image", "text"],     # "please answer with a picture"
+        "usage": {"include": True},
+    }
+    if aspect_ratio:
+        body["image_config"] = {"aspect_ratio": aspect_ratio}
+    return body
+
+
+def post_with_shape_fallback(path, body, client):
+    """Send the request. Some models refuse the shape field with error 400.
+    Then remove the shape and try ONE more time."""
+    try:
+        return post_to_openrouter(path, body, IMAGE_TIMEOUT, client)
+    except OpenRouterError as error:
+        has_shape = "aspect_ratio" in body or "image_config" in body
+        if error.status_code != 400 or not has_shape:
+            raise                            # a different problem: pass the error on
+
+    # Try again without the shape.
+    body.pop("aspect_ratio", None)           # remove it if it is there
+    body.pop("image_config", None)
+    return post_to_openrouter(path, body, IMAGE_TIMEOUT, client)
+
+
+def find_image_in_images_answer(answer):
+    """POST /images answers: {"data": [{"b64_json": "..."}]} or {"data": [{"url": "https://..."}]}."""
+    items = answer.get("data") or []
+    for item in items:
+        if item.get("b64_json"):
+            return item["b64_json"]
+        if item.get("url"):
+            return item["url"]
+    raise BadAnswerError("The AI did not send a picture.")
+
+
+def find_image_in_chat_answer(answer):
+    """POST /chat/completions answers with the picture in choices[0].message.images."""
+    message = answer["choices"][0]["message"]
+    images = message.get("images") or []
+    for image in images:
+        url = image.get("image_url", {}).get("url")
+        if url:
+            return url
+    raise BadAnswerError("The AI did not send a picture.")
+
+
+def save_image_as_png(image_source, out_path, client=None):
+    """Save a picture to out_path as a real PNG file.
+
+    image_source can be 3 things:
+        "https://..."                  a web link → download it
+        "data:image/png;base64,iVB..." a data URL → take the part after the comma
+        "iVBORw0KGgo..."               plain base64 text
+    """
+    if image_source.startswith("http"):
+        image_bytes = download(image_source, client)
+    elif image_source.startswith("data:"):
+        base64_text = image_source.split(",", 1)[1]      # the part after "base64,"
+        image_bytes = base64.b64decode(base64_text)
+    else:
+        image_bytes = base64.b64decode(image_source)
+
+    # Models send PNG, JPEG or WebP. Open it and save it as PNG, so every file is the same type.
+    picture = Image.open(io.BytesIO(image_bytes))
+    picture = picture.convert("RGB")
+    out_path.parent.mkdir(parents=True, exist_ok=True)   # make the folder if it does not exist
+    picture.save(out_path, "PNG")
+
+
+def download(url, client=None):
+    """Download a file from a web link. Return its bytes."""
+    made_here = False
+    if client is None:
+        client = httpx.Client()
+        made_here = True
+
+    try:
+        response = client.get(url, timeout=IMAGE_TIMEOUT)
+    except httpx.HTTPError:
+        raise OpenRouterError("Could not download the picture. Please try again.")
+    finally:
+        if made_here:
+            client.close()
+
+    if response.status_code != 200:
+        raise OpenRouterError(f"Could not download the picture (error {response.status_code}).",
+                              status_code=response.status_code)
+    return response.content
