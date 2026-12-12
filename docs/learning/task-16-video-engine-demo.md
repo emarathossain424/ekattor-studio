@@ -2,6 +2,8 @@
 
 Card: `kanban-md show 16` · Date: 12 Dec 2026 · Status: done
 
+> **Moved in card #17:** `run_ffmpeg`, `check_picture` and the zoom code now live in `app/services/video_editor.py` (the one place for FFmpeg). `demo.py` calls `video_editor.make_moving_clip(..., "zoom_in", ...)`. See the task-17 note.
+
 ## In short
 
 - New folder [app/services/video_engines/](../../app/services/video_engines/): the engines that turn **one start picture** into **one moving shot** (.mp4).

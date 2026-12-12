@@ -12,8 +12,8 @@ import pytest
 from PIL import Image
 
 from app.config import settings
-from app.services import video_engines
-from app.services.video_engines import demo
+from app.services import standard_video, video_editor, video_engines
+from app.services.director_shapes import TextItem
 from app.services.video_engines.base import VideoError
 from app.services.video_engines.demo import DemoEngine
 
@@ -97,8 +97,113 @@ def test_get_engine_unknown_name_is_refused():
 
 
 def test_a_program_that_runs_too_long_is_stopped(monkeypatch):
-    """No shot may hang a worker forever. After the time limit: a simple VideoError."""
-    monkeypatch.setattr(demo, "FFMPEG_TIME_LIMIT", 1)           # 1 second, for this test only
+    """No shot may hang a worker forever. After the time limit: a simple VideoError.
+    (run_ffmpeg moved to video_editor.py in card #17.)"""
+    monkeypatch.setattr(video_editor, "FFMPEG_TIME_LIMIT", 1)   # 1 second, for this test only
     with pytest.raises(VideoError) as error:
-        demo.run_ffmpeg(["sleep", "5"])                         # a program that takes 5 seconds
+        video_editor.run_ffmpeg(["sleep", "5"])                 # a program that takes 5 seconds
     assert "more than 1 seconds" in str(error.value)
+
+
+# --- Card #17: Standard video, join, texts and music ---------------------------
+
+def has_audio(path):
+    """A small helper: True if the video has a sound track."""
+    command = ["ffprobe", "-v", "error", "-select_streams", "a",
+               "-show_entries", "stream=codec_type", "-of", "json", str(path)]
+    output = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    return len(json.loads(output).get("streams", [])) > 0
+
+
+def frame_at(path, second, out_path):
+    """A small helper: save one picture from the video at this second, and open it."""
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", str(second), "-i", str(path),
+                    "-frames:v", "1", str(out_path)], check=True, stdin=subprocess.DEVNULL)
+    return Image.open(out_path).convert("RGB")
+
+
+def test_standard_video_three_pictures(tmp_path):
+    pictures = [make_picture(tmp_path / "p1.png", "red"),
+                make_picture(tmp_path / "p2.png", "green"),
+                make_picture(tmp_path / "p3.png", "blue")]
+    out_path = tmp_path / "standard.mp4"
+
+    total = standard_video.animate(pictures, [1, 1, 1], ["zoom_in", "pan_left", "zoom_out"], out_path)
+
+    assert out_path.exists()
+    width, height, seconds = video_info(out_path)
+    assert (width, height) == (settings.VIDEO_WIDTH, settings.VIDEO_HEIGHT)
+    assert abs(seconds - 3) < 0.15            # the fades do NOT make it shorter
+    assert total == 3
+
+
+def test_standard_video_is_exactly_the_paid_length(tmp_path):
+    """10 seconds in 3 scenes (3.33 s each) must give a 10-second video, not 9."""
+    pictures = [make_picture(tmp_path / f"p{n}.png") for n in [1, 2, 3]]
+    seconds_each = 10 / 3
+    standard_video.animate(pictures, [seconds_each] * 3, ["zoom_in", "pan_left", "zoom_out"],
+                           tmp_path / "ten.mp4")
+    width, height, seconds = video_info(tmp_path / "ten.mp4")
+    assert abs(seconds - 10) < 0.15
+
+
+def test_scenes_appear_in_order(tmp_path):
+    """Red first, blue last."""
+    pictures = [make_picture(tmp_path / "red.png", "red"), make_picture(tmp_path / "blue.png", "blue")]
+    standard_video.animate(pictures, [1.5, 1.5], ["zoom_in", "zoom_in"], tmp_path / "v.mp4")
+    first = frame_at(tmp_path / "v.mp4", 0.2, tmp_path / "first.png").getpixel((224, 384))
+    last = frame_at(tmp_path / "v.mp4", 2.8, tmp_path / "last.png").getpixel((224, 384))
+    assert first[0] > 200 and first[2] < 60       # red
+    assert last[2] > 200 and last[0] < 60         # blue
+
+
+def test_every_effect_makes_a_clip(tmp_path):
+    start = make_picture(tmp_path / "start.png")
+    for effect in ["zoom_in", "zoom_out", "pan_left", "pan_right"]:
+        out_path = tmp_path / f"{effect}.mp4"
+        video_editor.make_moving_clip(start, 1, effect, out_path)
+        assert out_path.exists(), effect
+
+
+def test_unknown_effect_uses_zoom_in(tmp_path):
+    out_path = tmp_path / "clip.mp4"
+    video_editor.make_moving_clip(make_picture(tmp_path / "start.png"), 1, "spin_around", out_path)
+    assert out_path.exists()
+
+
+def test_the_clip_files_are_removed_after_joining(tmp_path):
+    pictures = [make_picture(tmp_path / "p1.png"), make_picture(tmp_path / "p2.png")]
+    standard_video.animate(pictures, [1, 1], ["zoom_in", "zoom_in"], tmp_path / "v.mp4")
+    leftover = list(tmp_path.glob("*clip*"))
+    assert leftover == []
+
+
+def test_add_music_adds_sound_and_keeps_the_length(tmp_path):
+    video = tmp_path / "silent.mp4"
+    DemoEngine().make_shot(make_picture(tmp_path / "s.png"), "x", 2, 1, video, no_report)
+    assert has_audio(video) is False
+
+    out_path = video_editor.add_music(video, 2, tmp_path / "with_music.mp4")
+
+    assert has_audio(out_path) is True
+    width, height, seconds = video_info(out_path)
+    assert abs(seconds - 2) < 0.15
+
+
+def test_add_texts_draws_text_on_the_video(tmp_path):
+    video = tmp_path / "plain.mp4"
+    DemoEngine().make_shot(make_picture(tmp_path / "s.png", "white"), "x", 1, 1, video, no_report)
+
+    video_editor.add_texts(video, [TextItem(text="Eid offer", place="bottom", size=56)],
+                           tmp_path / "with_text.mp4")
+
+    picture = frame_at(tmp_path / "with_text.mp4", 0.5, tmp_path / "frame.png")
+    assert picture.getpixel((224, 650)) != (255, 255, 255)      # the dark band and text at the bottom
+    assert picture.getpixel((224, 100))[0] > 240                 # the top is still white
+
+
+def test_add_texts_with_no_texts_copies_the_video(tmp_path):
+    video = tmp_path / "plain.mp4"
+    DemoEngine().make_shot(make_picture(tmp_path / "s.png"), "x", 1, 1, video, no_report)
+    out_path = video_editor.add_texts(video, [], tmp_path / "same.mp4")
+    assert out_path.exists()
