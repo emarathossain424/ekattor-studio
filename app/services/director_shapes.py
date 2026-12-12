@@ -101,6 +101,67 @@ MIN_OPTIONS = 2
 MAX_OPTIONS = 6
 
 
+def clean_questions(questions):
+    """Remove small mistakes the AI makes in its questions (card #30, first real run).
+
+    1. Options: drop empty ones, ones that start with "default", and repeats.
+           ["Luxury", "Calm", "default: ", "Luxury"]  →  ["Luxury", "Calm"]
+    2. A text default that is only an example ("e.g., 499 BDT") becomes "".
+       Otherwise, if she skips the question, a made-up price could end up on her ad.
+    """
+    for question in questions:
+        question.options = clean_options(question.options)
+
+        if question.type == "text" and is_example(question.default):
+            question.default = ""
+
+
+def clean_options(options):
+    """The options without empty ones, "default..." ones and repeats."""
+    clean = []
+    for option in options:
+        option = option.strip()
+        if option == "":
+            continue
+        if option.lower().startswith("default"):
+            continue
+        if option in clean:
+            continue                        # a repeat: we have it already
+        clean.append(option)
+    return clean
+
+
+def is_example(default):
+    """True if a text default is only an example, like "e.g., 499 BDT"."""
+    if not isinstance(default, str):        # isinstance: "is it a str?"
+        return False
+    start = default.strip().lower()
+    return start.startswith("e.g") or start.startswith("eg.") or start.startswith("example")
+
+
+def fill_missing_defaults(questions):
+    """Give a default to every choice or multi question that has none.
+
+    Card #30 (first real run): the cheap AI model often leaves out the default of
+    choice and multi questions, although the prompt asks for it. The questions
+    themselves are good, so we fill in the first option instead of throwing them away.
+
+        choice  options ["Roses", "Gold"], no default  →  default "Roses"
+        multi   options ["Label", "Cap"],  no default  →  default ["Label"]
+
+    Other types are not changed: a missing yesno or text default still breaks rule 5.
+    """
+    for question in questions:
+        if question.default is not None:
+            continue                        # it has a default: keep it
+        if len(question.options) == 0:
+            continue                        # nothing to pick from
+        if question.type == "choice":
+            question.default = question.options[0]
+        if question.type == "multi":
+            question.default = [question.options[0]]
+
+
 def check_questions(questions, is_video):
     """True if the question list follows every rule. False if any rule is broken.
 
@@ -143,3 +204,68 @@ def check_questions(questions, is_video):
             return False
 
     return True
+
+
+# --- The rules for a plan (card #30) -----------------------------------------
+# The first real run: the AI planned 1 picture of 3.3 s for a 10 s video, so the
+# video was only 3.3 s long. These rules are the same as in prompts/write_plan.txt.
+
+# A small difference in the seconds (for example 9.99 instead of 10) is fine.
+SECONDS_TOLERANCE = 0.1
+
+
+def expected_counts(order):
+    """How many pictures and shots the plan for this order must have. Return (pictures, shots).
+
+    image, image_ad          1 picture, no shots
+    Standard video           2 pictures for 5 s, 3 for 8 or 10 s, no shots
+    Pro video                1 shot for 5 s, 2 for 8 or 10 s, one start picture per shot
+    """
+    if order.output_type == "image" or order.output_type == "image_ad":
+        return 1, 0
+
+    if order.quality == "pro":
+        if order.length_seconds == 5:
+            return 1, 1
+        return 2, 2
+
+    if order.length_seconds == 5:
+        return 2, 0
+    return 3, 0
+
+
+def check_plan(plan, order):
+    """True if the plan has the right number of pictures and shots for the order."""
+    pictures, shots = expected_counts(order)
+    if len(plan.pictures) != pictures:
+        return False
+    if len(plan.shots) != shots:
+        return False
+    return True
+
+
+def fix_scene_seconds(plan, order):
+    """Standard video: make the scene seconds add up to the video length.
+
+    If they do not add up (or one is 0 or less), share the length equally:
+        10 s, 3 pictures with 1 + 1 + 1  →  3.33 + 3.33 + 3.33
+    Images and Pro videos are not changed.
+    """
+    if order.output_type == "image" or order.output_type == "image_ad":
+        return
+    if order.quality == "pro":
+        return
+
+    total = 0
+    has_bad_seconds = False
+    for picture in plan.pictures:
+        total = total + picture.seconds
+        if picture.seconds <= 0:
+            has_bad_seconds = True
+
+    if abs(total - order.length_seconds) <= SECONDS_TOLERANCE and not has_bad_seconds:
+        return                              # they add up: keep the AI's seconds
+
+    share = order.length_seconds / len(plan.pictures)
+    for picture in plan.pictures:
+        picture.seconds = share

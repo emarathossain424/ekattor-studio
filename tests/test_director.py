@@ -13,7 +13,8 @@ from app.config import settings
 from app.models import Order
 from app.services import director, fake_ai, fallback_questions, openrouter
 from app.services.director_shapes import (Picture, Plan, Question, QuestionList, Shot, TextItem,
-                                          check_questions)
+                                          check_plan, check_questions, clean_questions,
+                                          expected_counts, fill_missing_defaults)
 from app.services.openrouter import BadAnswerError, OpenRouterError
 
 
@@ -377,6 +378,51 @@ def test_questions_that_fail_the_rules_twice_use_fallback(monkeypatch):
     assert questions == fallback_questions.for_category("perfume", is_video=False)
 
 
+def test_missing_choice_and_multi_defaults_get_the_first_option(monkeypatch):
+    """Card #30, real run: the cheap model left out the default of choice and multi
+    questions. We fill in the first option, so her AI questions are kept."""
+    answer = good_questions_dict()
+    answer["questions"][0]["default"] = None          # choice: ["Studio", "Roses"]
+    answer["questions"][2]["default"] = None          # multi:  ["Label", "Cap"]
+    fake = use_fake_chat(monkeypatch, [answer])
+    questions, cost = director.ask_questions(image_order(), photos=[])
+    assert len(fake.calls) == 1                       # no second try needed
+    assert questions[0].text == "Where should it be?"  # the AI's questions, not the fallback
+    assert questions[0].default == "Studio"
+    assert questions[2].default == ["Label"]
+
+
+def test_fill_missing_defaults_keeps_given_defaults():
+    questions = five_good_questions()
+    questions[0].default = "Roses"
+    fill_missing_defaults(questions)
+    assert questions[0].default == "Roses"            # she had a default: not changed
+    assert questions[4].default == ""                 # a text default "" is kept, not replaced
+
+
+def test_clean_questions_removes_junk_and_repeated_options():
+    """Card #30, real run: the AI put "default: " and a repeated option in the list."""
+    questions = five_good_questions()
+    questions[0].options = ["Luxury", "Calm", " ", "default: ", "Luxury"]
+    clean_questions(questions)
+    assert questions[0].options == ["Luxury", "Calm"]
+
+
+def test_clean_questions_removes_an_example_price_default():
+    """Card #30, real run: the default "e.g., 499 BDT" could end up on her ad."""
+    questions = five_good_questions()
+    questions[4].default = "e.g., 499 BDT"
+    clean_questions(questions)
+    assert questions[4].default == ""
+
+
+def test_clean_questions_keeps_a_real_text_default():
+    questions = five_good_questions()
+    questions[4].default = "Free delivery"
+    clean_questions(questions)
+    assert questions[4].default == "Free delivery"
+
+
 def test_not_json_twice_uses_fallback(monkeypatch):
     use_fake_chat(monkeypatch, [BadAnswerError("not JSON"), BadAnswerError("not JSON")])
     questions, cost = director.ask_questions(image_order(), photos=[])
@@ -403,6 +449,80 @@ def test_bad_plan_twice_raises_director_error(monkeypatch):
         director.write_plan(image_order(), photos=[])
     assert len(fake.calls) == 2
     assert "Please try again" in str(error.value)
+
+
+def standard_plan_dict(seconds_list):
+    """A Standard video plan with one picture per number in seconds_list."""
+    pictures = []
+    number = 1
+    for seconds in seconds_list:
+        pictures.append({"id": f"p{number}", "prompt": "Bottle on roses", "seconds": seconds, "effect": "zoom_in"})
+        number = number + 1
+    return {"plan_text": "A video.", "pictures": pictures, "music": True}
+
+
+def test_plan_with_too_few_pictures_is_asked_again(monkeypatch):
+    """Card #30, real run: 1 picture of 3.3 s for a 10 s video. Wrong count → ask once more."""
+    fake = use_fake_chat(monkeypatch, [standard_plan_dict([3.3]), standard_plan_dict([4, 3, 3])])
+    plan, cost = director.write_plan(video_order(length_seconds=10), photos=[])
+    assert len(fake.calls) == 2
+    assert len(plan.pictures) == 3
+    assert cost == 0.002
+
+
+def test_plan_with_wrong_count_twice_raises_director_error(monkeypatch):
+    use_fake_chat(monkeypatch, [standard_plan_dict([3.3]), standard_plan_dict([3.3])])
+    with pytest.raises(director.DirectorError):
+        director.write_plan(video_order(length_seconds=10), photos=[])
+
+
+def test_plan_seconds_that_do_not_add_up_are_shared_equally(monkeypatch):
+    """3 pictures is right, but 1 + 1 + 1 is not 10 s: we fix it without asking again."""
+    fake = use_fake_chat(monkeypatch, [standard_plan_dict([1, 1, 1])])
+    plan, cost = director.write_plan(video_order(length_seconds=10), photos=[])
+    assert len(fake.calls) == 1
+    seconds = [picture.seconds for picture in plan.pictures]
+    assert seconds == [10 / 3, 10 / 3, 10 / 3]
+
+
+def test_plan_seconds_that_add_up_are_kept(monkeypatch):
+    use_fake_chat(monkeypatch, [standard_plan_dict([4, 3, 3])])
+    plan, cost = director.write_plan(video_order(length_seconds=10), photos=[])
+    assert [picture.seconds for picture in plan.pictures] == [4, 3, 3]
+
+
+def test_apply_changes_checks_the_plan_too(monkeypatch):
+    fake = use_fake_chat(monkeypatch, [standard_plan_dict([10]), standard_plan_dict([5, 5])])
+    old_plan = Plan.model_validate(standard_plan_dict([2.5, 2.5]))
+    plan, cost = director.apply_changes(video_order(length_seconds=5), old_plan, "roses", photos=[])
+    assert len(fake.calls) == 2
+    assert len(plan.pictures) == 2
+
+
+@pytest.mark.parametrize("output_type, quality, length, pictures, shots", [
+    ("image", None, None, 1, 0),
+    ("image_ad", None, None, 1, 0),
+    ("video", "standard", 5, 2, 0),
+    ("video_ad", "standard", 8, 3, 0),
+    ("video", "standard", 10, 3, 0),
+    ("video", "pro", 5, 1, 1),
+    ("video", "pro", 8, 2, 2),
+    ("video_ad", "pro", 10, 2, 2),
+])
+def test_expected_counts(output_type, quality, length, pictures, shots):
+    order = Order(output_type=output_type, quality=quality, length_seconds=length)
+    assert expected_counts(order) == (pictures, shots)
+
+
+def test_every_fake_plan_passes_check_plan():
+    """The fake director's plans must follow the same rules as the real AI's."""
+    orders = [image_order(), image_order("image_ad")]
+    for length in [5, 8, 10]:
+        orders.append(video_order("standard", length))
+        orders.append(video_order("pro", length))
+    for order in orders:
+        plan, cost = fake_ai.write_plan(order, photos=[])
+        assert check_plan(plan, order) is True
 
 
 def test_write_image_prompt(monkeypatch):

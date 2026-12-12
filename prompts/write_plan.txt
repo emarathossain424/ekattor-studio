@@ -24,6 +24,8 @@ WHAT EACH OUTPUT TYPE MEANS
 HOW MANY PICTURES AND SHOTS
 - image or image_ad: exactly 1 picture. No shots.
 - video quality "standard": 2 pictures for 5 seconds, 3 pictures for 8 or 10 seconds. No shots.
+  Example for 10 seconds: 3 pictures of 4, 3 and 3 seconds. Never fewer pictures:
+  a plan with the wrong number of pictures is rejected.
   Give every picture its seconds (they must add up to the video length) and one effect:
   "zoom_in", "zoom_out", "pan_left" or "pan_right".
 - video quality "pro": 5 seconds = 1 shot of 5 seconds; 8 seconds = 2 shots of 4 seconds;
