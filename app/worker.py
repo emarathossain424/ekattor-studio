@@ -20,16 +20,26 @@ RUN_STEP: EVERY JOB GOES THROUGH IT
 
 It sets busy, runs `work`, saves the next status, turns any error into simple
 words for her, and ALWAYS clears busy at the end, even after a crash.
-Card #24 adds the jobs themselves (ask questions, preview, result).
+
+THE 3 JOBS (card #24). Each takes only the order id.
+    ask_questions_task   asking          → waiting_answers      (the director's questions)
+    preview_task         making_preview  → waiting_preview_ok   (video preview, card #20)
+    make_result_task     making_result   → done                 (the image or video, #21, #22)
+
+The API sends a job with send(session, job, order), and "Try again" with retry(session, order).
+Her typed change (preview change or edit) waits on the order in order.pending_changes.
 """
 import logging
 
 from celery import Celery
 
+from app import order_flow
 from app.config import settings
 from app.db import new_session
 from app.models import Order
+from app.services import director, files, result_maker
 from app.services.director import DirectorError
+from app.services.director_shapes import Plan
 from app.services.openrouter import OpenRouterError
 from app.services.text_drawer import TextDrawError
 from app.services.video_engines.base import VideoError
@@ -41,6 +51,11 @@ UNKNOWN_ERROR = "Something went wrong. Please try again."
 
 # Our own errors already have a simple message for her. We show it as it is.
 SIMPLE_ERRORS = (DirectorError, VideoError, TextDrawError)
+
+# No internet or a server error (OpenRouterError): try again this many more times,
+# waiting this many seconds first.
+NETWORK_RETRIES = 2
+RETRY_WAIT_SECONDS = 10
 
 
 # --- The Celery app ------------------------------------------------------------------
@@ -113,3 +128,117 @@ def forget_unsaved_changes(session, order):
     """
     session.rollback()
     session.refresh(order)
+
+
+# --- The work of each job --------------------------------------------------------------
+# Each one does the job for an order that run_step has loaded, and returns the next status.
+
+def ask_questions_work(session, order):
+    """The director looks at her photos and writes 5 or 6 questions."""
+    photos = files.photos_for(session, order.id)
+    questions, cost = director.ask_questions(order, photos)
+
+    question_dicts = []
+    for question in questions:
+        question_dicts.append(question.model_dump())       # a Question → a plain dict, to save as JSON
+    order.questions = question_dicts
+    order.real_cost_usd = order.real_cost_usd + cost
+    return order_flow.WAITING_ANSWERS
+
+
+def preview_work(session, order):
+    """The video preview, with her change if she typed one."""
+    result_maker.make_preview(session, order, order.pending_changes)
+    order.pending_changes = None                            # done
+    return order_flow.WAITING_PREVIEW_OK
+
+
+def result_work(session, order):
+    """The final image or video.
+
+    Image, first time: the director writes the plan now (images have no plan screen, D46).
+    An edit: the director changes the plan with her change first.
+    """
+    photos = files.photos_for(session, order.id)
+    if order.plan is None:
+        plan, cost = director.write_plan(order, photos)
+        order.plan = plan.model_dump()
+        order.real_cost_usd = order.real_cost_usd + cost
+    elif order.pending_changes:
+        old_plan = Plan.model_validate(order.plan)
+        plan, cost = director.apply_changes(order, old_plan, order.pending_changes, photos)
+        order.plan = plan.model_dump()
+        order.real_cost_usd = order.real_cost_usd + cost
+
+    result_maker.make_result(session, order)
+    order.pending_changes = None                            # done
+    return order_flow.DONE
+
+
+# --- The 3 Celery jobs ------------------------------------------------------------------
+# "@celery_app.task" turns a normal function into a job that a worker can run.
+# bind=True gives the job a first parameter, `job` (the running job itself),
+# so it can ask Celery to try again: job.retry(...).
+
+@celery_app.task(bind=True, max_retries=NETWORK_RETRIES)
+def ask_questions_task(job, order_id):
+    run_with_network_retry(job, order_id, ask_questions_work, "Preparing your questions")
+
+
+@celery_app.task(bind=True, max_retries=NETWORK_RETRIES)
+def preview_task(job, order_id):
+    run_with_network_retry(job, order_id, preview_work, "Making your preview")
+
+
+@celery_app.task(bind=True, max_retries=NETWORK_RETRIES)
+def make_result_task(job, order_id):
+    run_with_network_retry(job, order_id, result_work, "Making your result")
+
+
+def run_with_network_retry(job, order_id, work, step_text):
+    """run_step, and if the network failed (OpenRouterError), ask Celery to try again later.
+
+    After NETWORK_RETRIES more tries, Celery gives up. The order then keeps the error
+    message (from run_step), is not busy, and she can press "Try again" herself.
+    """
+    try:
+        run_step(order_id, work, step_text)
+    except OpenRouterError as error:
+        raise job.retry(exc=error, countdown=RETRY_WAIT_SECONDS)
+
+
+# --- Sending jobs, and "Try again" ------------------------------------------------------
+
+# Which job to run again for each working status.
+JOB_FOR_STATUS = {
+    order_flow.ASKING: ask_questions_task,
+    order_flow.MAKING_PREVIEW: preview_task,
+    order_flow.MAKING_RESULT: make_result_task,
+}
+
+
+def send(session, job, order):
+    """Put a job for this order in the right waiting line.
+
+    The order is marked busy FIRST, so a fast double click is refused at once (card #5).
+    Only a Pro video RESULT goes to the "video" line (one at a time, it uses the Mac's GPU).
+    Everything else, even a Pro PREVIEW (a picture), goes to the "ai" line.
+    """
+    order.busy = True
+    session.add(order)
+    session.commit()
+
+    queue = "ai"
+    if job is make_result_task and order.quality == "pro":
+        queue = "video"
+    job.apply_async(args=[order.id], queue=queue)
+
+
+def retry(session, order):
+    """ "Try again": run the job for the order's current status again.
+
+    Parts already made are reused by fingerprint (card #22), so it continues where it failed.
+    """
+    if order.status not in JOB_FOR_STATUS:
+        raise ValueError(f'Nothing to try again: the order is "{order.status}".')
+    send(session, JOB_FOR_STATUS[order.status], order)

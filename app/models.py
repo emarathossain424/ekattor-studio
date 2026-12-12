@@ -52,6 +52,11 @@ class Order(SQLModel, table=True):
     quality: str | None = None           # "standard" or "pro" (videos only)
     length_seconds: int | None = None    # 5, 8 or 10 (videos only, D67)
 
+    # Her typed change that is waiting to be done ("use roses instead", "make the price
+    # bigger"). The API saves it; the job reads it and clears it when it is done.
+    # Because it is on the order, "Try again" after a failure still knows the change (card #24).
+    pending_changes: str | None = None
+
     # --- Where the order is now -------------------------------------
     status: str = "asking"               # see app/order_flow.py (card #5)
     busy: bool = False                   # True while a worker is working on it
