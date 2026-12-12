@@ -1,0 +1,8 @@
+{
+  "_note": "PLACEHOLDER. Card #19 replaces this file with the real LTX image-to-video workflow, exported from ComfyUI with 'Export (API)'. Keep the {{PLACEHOLDERS}}: text ones inside quotes, number ones without quotes.",
+  "1": {"class_type": "LoadImage", "inputs": {"image": "{{IMAGE}}"}},
+  "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{PROMPT}}"}},
+  "3": {"class_type": "LTXVImgToVideo", "inputs": {"width": {{WIDTH}}, "height": {{HEIGHT}}, "length": {{FRAMES}}}},
+  "4": {"class_type": "KSampler", "inputs": {"seed": {{SEED}}}},
+  "5": {"class_type": "VHS_VideoCombine", "inputs": {"format": "video/h264-mp4"}}
+}
