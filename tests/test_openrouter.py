@@ -288,3 +288,96 @@ def test_jpeg_answer_is_saved_as_png(tmp_path):
     openrouter.make_image(model="m1", api="images", prompt="P", references=[],
                           out_path=out_path, client=fake_client(handler))
     assert Image.open(out_path).format == "PNG"
+
+
+# --- Card #8: get_prices() -------------------------------------------------
+# OpenRouter lists text models at GET /models and image models at
+# GET /models?output_modalities=image. Prices are US dollars per token, as text.
+
+def price_list_server(calls):
+    """A fake server for the 2 price lists. It counts every call in `calls`."""
+    def handler(request):
+        calls.append(str(request.url))
+        if request.url.params.get("output_modalities") == "image":
+            return httpx.Response(200, json={"data": [
+                {"id": "black-forest-labs/flux-3-image-klein",
+                 "pricing": {"prompt": "0", "completion": "0", "image_output": "0.0000019"}},
+            ]})
+        return httpx.Response(200, json={"data": [
+            {"id": "google/gemini-3.1-flash-lite",
+             "pricing": {"prompt": "0.00000025", "completion": "0.0000015"}},
+        ]})
+    return handler
+
+
+def test_get_prices_reads_both_lists():
+    calls = []
+    prices = openrouter.get_prices(client=fake_client(price_list_server(calls)))
+
+    gemini = prices["google/gemini-3.1-flash-lite"]
+    assert gemini["prompt"] == 0.00000025              # the text "0.00000025" became a number
+    assert gemini["completion"] == 0.0000015
+    assert gemini["image_output"] == 0                 # missing → 0
+    assert prices["black-forest-labs/flux-3-image-klein"]["image_output"] == 0.0000019
+    assert len(calls) == 2                             # one call per list
+
+
+def test_prices_are_cached_for_a_day():
+    """The second call within 24 hours reads the saved copy. No new download."""
+    calls = []
+    client = fake_client(price_list_server(calls))
+
+    first = openrouter.get_prices(client=client)
+    second = openrouter.get_prices(client=client)
+
+    assert first == second
+    assert len(calls) == 2                             # only the first call downloaded
+    assert (settings.STORAGE_DIR / "prices.json").exists()
+
+
+def test_old_copy_is_downloaded_again():
+    """A copy older than 24 hours is replaced with a new download."""
+    import os
+    import time
+    calls = []
+    client = fake_client(price_list_server(calls))
+    openrouter.get_prices(client=client)
+
+    # Make the saved file look 25 hours old.
+    copy_path = settings.STORAGE_DIR / "prices.json"
+    old_time = time.time() - 25 * 60 * 60
+    os.utime(copy_path, (old_time, old_time))
+
+    openrouter.get_prices(client=client)
+    assert len(calls) == 4                             # downloaded again
+
+
+def test_old_copy_is_used_when_download_fails():
+    """No internet, but an old copy exists: use the old copy instead of failing."""
+    import os
+    import time
+    openrouter.get_prices(client=fake_client(price_list_server([])))
+    copy_path = settings.STORAGE_DIR / "prices.json"
+    old_time = time.time() - 25 * 60 * 60
+    os.utime(copy_path, (old_time, old_time))
+
+    def broken_internet(request):
+        raise httpx.ConnectError("no internet")
+
+    prices = openrouter.get_prices(client=fake_client(broken_internet))
+    assert "google/gemini-3.1-flash-lite" in prices
+
+
+def test_no_copy_and_no_internet_raises_simple_error():
+    def broken_internet(request):
+        raise httpx.ConnectError("no internet")
+
+    with pytest.raises(openrouter.OpenRouterError):
+        openrouter.get_prices(client=fake_client(broken_internet))
+
+
+def test_price_list_needs_no_key(monkeypatch):
+    """The price lists are public. They work even with an empty key."""
+    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "")
+    prices = openrouter.get_prices(client=fake_client(price_list_server([])))
+    assert "google/gemini-3.1-flash-lite" in prices

@@ -14,7 +14,7 @@ Card: `kanban-md show 7` · Date: 12 Dec 2026 · Status: done
 
 | File | New? | What changed | Lines |
 |---|---|---|---|
-| [app/services/openrouter.py](../../app/services/openrouter.py) | changed | `make_image()` and 7 small helpers, from line 189. `OpenRouterError` now keeps the error number. **Read this first.** | 333 |
+| [app/services/openrouter.py](../../app/services/openrouter.py) | changed | `make_image()` and 7 small helpers. `OpenRouterError` now keeps the error number. **Read this first.** | 333 |
 | [tests/test_openrouter.py](../../tests/test_openrouter.py) | changed | 8 new tests | 290 |
 | [task-06 note](task-06-openrouter-ask-for-json.md) | changed | Fixed its line links (the code moved down) | — |
 
@@ -50,12 +50,12 @@ save_image_as_png(image_source, preview_1.png)
 return read_cost(answer)      # 0.014
 ```
 
-| Step | Function | Line |
+| Step | Function | Where |
 |---|---|---|
-| 1 | `make_image`, `make_images_body`, `make_chat_image_body` | [189](../../app/services/openrouter.py#L189), [224](../../app/services/openrouter.py#L224), [241](../../app/services/openrouter.py#L241) |
-| 2–3 | `post_with_shape_fallback` | [254](../../app/services/openrouter.py#L254) |
-| 4 | `find_image_in_images_answer`, `find_image_in_chat_answer` | [270](../../app/services/openrouter.py#L270), [281](../../app/services/openrouter.py#L281) |
-| 5–6 | `save_image_as_png`, `download` | [292](../../app/services/openrouter.py#L292), [315](../../app/services/openrouter.py#L315) |
+| 1 | `make_image` and the 2 body builders | [make_image](../../app/services/openrouter.py#L199), [make_images_body](../../app/services/openrouter.py#L234), [make_chat_image_body](../../app/services/openrouter.py#L251) |
+| 2–3 | `post_with_shape_fallback` | [post_with_shape_fallback](../../app/services/openrouter.py#L264) |
+| 4 | the 2 picture finders | [find_image_in_images_answer](../../app/services/openrouter.py#L280), [find_image_in_chat_answer](../../app/services/openrouter.py#L291) |
+| 5–6 | saving | [save_image_as_png](../../app/services/openrouter.py#L302), [download](../../app/services/openrouter.py#L325) |
 
 ### The 2 addresses side by side
 
@@ -76,7 +76,7 @@ Some models do not accept a shape and answer **error 400** ("bad request"). Your
 | 400, and we sent no shape | Give up: `OpenRouterError` |
 | 500, no internet, wrong key | Give up: `OpenRouterError` (Celery retries later) |
 
-To see the number, `OpenRouterError` now keeps it: `error.status_code` ([line 61](../../app/services/openrouter.py#L61)).
+To see the number, `OpenRouterError` now keeps it: `error.status_code` ([see `__init__`](../../app/services/openrouter.py#L71)).
 
 ---
 
