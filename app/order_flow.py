@@ -10,6 +10,9 @@ Image and image ad:
 Video and video ad:
     asking → waiting_answers → making_preview → waiting_preview_ok → making_result → done
 
+Campaign item that is not the lead (card #33):
+    waiting_campaign → making_result → done
+
 The API routes (cards #26, #27) use it like this:
 
     from app import order_flow
@@ -23,6 +26,10 @@ MAKING_PREVIEW = "making_preview"            # video: upgraded photos + plan + p
 WAITING_PREVIEW_OK = "waiting_preview_ok"    # video: she checks the preview
 MAKING_RESULT = "making_result"              # the final image or video is being made
 DONE = "done"                                # the result is ready
+
+# Campaign (card #33): an item that waits for the lead order's questions (and preview).
+# No action is allowed in this status. At Generate it goes to MAKING_RESULT.
+WAITING_CAMPAIGN = "waiting_campaign"
 
 
 # --- The customer actions, and the status each one needs --------------------

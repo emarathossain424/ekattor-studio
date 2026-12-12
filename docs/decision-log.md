@@ -633,3 +633,12 @@ Source: the user's hand-drawn diagram, discussed with the team.
 - **Production set (later, after a test on 4–5 real seller photos):** director `google/gemini-3.8-flash` (backup `anthropic/claude-haiku-5.5`), images `google/gemini-3.1-flash-lite-image` with `IMAGE_API=chat` (backup `bytedance-seed/seedream-5-5`), Pro video `x-ai/grok-imagine-video-1.5-lite` (needs an OpenRouter video engine, later).
 - **Never use** `qwen/qwen-image-2.1-turbo`: in the attar test it turned the yellow oil into clear glass.
 - Flux Klein left small smudge marks on the glass. Fine for tests, not for customers.
+
+### D75. Campaign: a lead order and one campaign address
+**Status:** Decided (2026-12-12, owner). Built in card #33. Adds to D38, D70.
+- **Lead order:** a Campaign makes one order per place. One of them is the **lead**: the first video place, or the first place if there is no video. The lead holds the questions, answers and preview, and React uses the normal order routes on it (`/answers`, `/photos`, `/preview`). The lead's id is the campaign id. No new table.
+- The other items wait (status `waiting_campaign`). At Generate (or at the answers, if the set has no video), her answers are copied to them and each item is made. The lead's approved preview is the first reference picture for every item, so they look like one set.
+- **Credits:** the lead's total is director + preview (if video) + its item. Every other item's total is only its own price, taken at Generate. The sum is the price she saw (Facebook post + Reel, Standard 10 s = 28).
+- **One campaign address:** `GET /api/campaigns/{campaign_id}` gives every item's status, progress and results, plus the totals, in one answer. React asks it every 1–2 seconds.
+- After Generate, each item is a normal order: "Change with AI" and "Try again" work on one item alone.
+- Refunds for a failed item wait for the refund work (D73).

@@ -116,13 +116,17 @@ def photos_for(session, order_id):
 def reference_images(session, order):
     """The pictures to send with every new picture of this order, in this order:
 
-    1. the approved preview image, if there is one (video, after she said "yes");
+    1. the approved preview image, if there is one (video, after she said "yes").
+       A Campaign item uses the LEAD order's approved preview, so every item of the
+       set looks the same (card #33);
     2. each of her photos: its upgraded copy, or her original photo when she
        tapped "Use my original" (or when there is no upgraded copy, like in images).
     """
     references = []
 
     preview = approved_preview(session, order.id)
+    if preview is None and order.campaign_id is not None:
+        preview = approved_preview(session, order.campaign_id)     # the lead's id = the campaign id
     if preview is not None:
         references.append(Path(preview.path))
 
