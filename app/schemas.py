@@ -1,5 +1,5 @@
 """
-schemas.py — the SHAPES of what the API sends to React (and, from card #26, what it receives).
+schemas.py — the SHAPES of what the API sends to React, and what React sends (card #27).
 
 FastAPI uses these Pydantic classes to:
   1. check and clean every answer before it is sent,
@@ -59,6 +59,30 @@ class OrderOut(BaseModel):
     photos: list[PhotoOut]
     preview_image_url: str | None       # the newest preview (video only)
     results: list[ResultOut]
+
+
+# --- What React sends (card #27) ---------------------------------------------------
+
+class AnswersIn(BaseModel):
+    """Her answers: question id → answer. A missing answer takes the question's default."""
+    answers: dict[str, str | list[str] | bool]
+
+
+class PreviewIn(BaseModel):
+    """Her decision on the video preview (D46, D65).
+
+    {"ok": true}                                  "Yes, make the video"
+    {"ok": false, "changes": "use roses instead"}  a change (costs extra)
+    use_original: the ids of the photos where she tapped "Use my original"
+    """
+    ok: bool
+    changes: str | None = None
+    use_original: list[int] = []
+
+
+class EditIn(BaseModel):
+    """A change to the finished result, in her own words (D45). Costs extra."""
+    changes: str
 
 
 def order_out(session, order):

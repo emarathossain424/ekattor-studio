@@ -6,7 +6,7 @@ Run:  .venv/bin/pytest tests/test_models.py -v
 conftest.py gives every test empty tables in the TEST database (ekattor_test).
 """
 from app.config import settings
-from app.db import new_session
+from app.db import get_engine, new_session
 import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
@@ -255,3 +255,10 @@ def test_file_needs_a_real_order():
         session.add(File(order_id="nope1234", kind="photo", path="photo_1.png"))
         with pytest.raises(IntegrityError):
             session.commit()
+
+
+def test_tests_can_never_reach_the_real_database(monkeypatch):
+    """The guard in get_engine (card #27): a test that points at a non-_test database is stopped."""
+    monkeypatch.setattr(settings, "DATABASE_URL", "postgresql+psycopg://localhost/ekattor")
+    with pytest.raises(RuntimeError):
+        get_engine()

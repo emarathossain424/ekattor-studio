@@ -11,6 +11,8 @@ Other files use it like this:
         session.add(order)
         session.commit()
 """
+import os
+
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.config import settings
@@ -28,6 +30,13 @@ def get_engine():
     so tests can switch DATABASE_URL to the test database first.
     """
     url = settings.DATABASE_URL
+
+    # Safety guard: while tests run (pytest sets PYTEST_CURRENT_TEST), never touch a
+    # database whose name does not end in "_test". A test once undid conftest.py's
+    # settings by mistake and reached the real dev database (card #27).
+    if "PYTEST_CURRENT_TEST" in os.environ and not url.endswith("_test"):
+        raise RuntimeError(f"A test tried to use the real database {url}. Tests may only use *_test.")
+
     if url not in _engines:
         _engines[url] = create_engine(url)
     return _engines[url]
