@@ -1,60 +1,48 @@
 # Ekattor Studio — Learning Guide
 
-> **Note (9 Dec 2026):** this guide explains the **old version** of the code. That code was deleted so the new version can grow from zero. To read it, check out commit `9ae1f56` (`git checkout 9ae1f56`, then `git checkout main` to come back). Card #31 updates this guide for the new version.
+This guide explains the whole backend in simple words. Use it to learn **Python**, **FastAPI**,
+**Celery**, **PostgreSQL** and how to use **AI models** from code.
 
-This guide explains the whole project in simple words.
-Use it to learn **Python**, **FastAPI**, **PyTorch**, and the other tools in this project.
+**The project in one sentence:** a seller uploads a product photo, answers a few questions, and the
+app makes an ad image or a short video.
 
-**The project in one sentence:** a shop owner uploads a product photo, and the program makes a short marketing video from it.
+Updated 12 Dec 2026 (card #31), for the new code. Each card also has its own note in
+[docs/learning/](learning/), with more detail and real examples.
 
 ---
 
 ## Contents
 
-1. [What the project does (user view)](#1-what-the-project-does-user-view)
+1. [What the project does (customer view)](#1-what-the-project-does-customer-view)
 2. [Words you need to know](#2-words-you-need-to-know)
 3. [The folders and files](#3-the-folders-and-files)
 4. [Start the project on your Mac](#4-start-the-project-on-your-mac)
 5. [The big picture (code view)](#5-the-big-picture-code-view)
-6. [Follow one video, step by step](#6-follow-one-video-step-by-step)
+6. [Follow one video order, step by step](#6-follow-one-video-order-step-by-step)
 7. [Each file, and what it teaches you](#7-each-file-and-what-it-teaches-you)
 8. [FastAPI lessons from this project](#8-fastapi-lessons-from-this-project)
-9. [PyTorch lessons from this project](#9-pytorch-lessons-from-this-project)
+9. [AI lessons from this project](#9-ai-lessons-from-this-project)
 10. [A learning plan with small exercises](#10-a-learning-plan-with-small-exercises)
 11. [Known limits](#11-known-limits)
 
 ---
 
-## 1. What the project does (user view)
+## 1. What the project does (customer view)
 
-### The customer's steps
+The customer is a small online seller, for example Rina, who sells attar. There is no React app yet,
+so today you play Rina in the `/docs` page.
 
-| Step | What the customer does | What they see |
-|---|---|---|
-| 1 | Opens `http://127.0.0.1:8000` | The guide page with 5 tabs |
-| 2 | Uploads a product photo (best with a white background) | A small preview of the photo |
-| 3 | Picks a style: **Gold Sparkle**, **Light Sweep**, or **Price Offer** | The style is marked |
-| 4 | Picks a product type, for example `perfume` or `watch` | — |
-| 5 | Types a name, price and offer, for example `Royal Attar`, `৳1200`, `20% OFF` | — |
-| 6 | Clicks **Make video** | A progress bar: "Preparing your photo", "Demo shot 1 of 2", ... |
-| 7 | Waits | In demo mode about 10 seconds. With real AI about 5–8 minutes |
-| 8 | Watches and downloads the video | A 7.5-second video with text and music |
+| Step | What Rina does | API route | Credits taken |
+|---|---|---|---|
+| 1 | Picks Image or Video, uploads 1 photo, picks a place (Reel, Meta ad...), for video also Standard/Pro and 5/8/10 s. Sees the total price once. Taps **Next**. | `POST /api/orders` | 1 |
+| 2 | Answers the director's 5–6 questions (chips, yes/no, short text). Maybe uploads 1 more photo the director asked for (video only). | `POST /api/orders/{id}/photos`, then `/answers` | image: 10 · video: 2 |
+| 3 | **Video only:** sees the preview: her photos made better ("upgraded"), the plan in words, and 1 preview picture. Taps **Generate**, or types a change. | `POST /api/orders/{id}/preview` | the rest (a change costs extra) |
+| 4 | Gets the image or video. Can type a change ("Change with AI"). | `POST /api/orders/{id}/edits` | extra |
+| — | If something failed: **Try again** (free). | `POST /api/orders/{id}/retry` | 0 |
 
-The customer **never writes an AI prompt**. A prompt is the text instruction we give to the AI. The program writes it for them.
+She **never writes an AI prompt**. A prompt is the text instruction we give to the AI. The director writes it.
 
-**New variant** button: makes the same style again with new random choices (new camera move, new background color).
-
-### The 5 tabs on the guide page
-
-The page is [static/guide.html](../static/guide.html).
-
-| Tab | What it is for |
-|---|---|
-| 1 · Try it | Make a real video |
-| 2 · How it works | An animation of the steps |
-| 3 · Prompt lab | See the prompt the AI gets, without making a video |
-| 4 · Common tasks | Short how-to notes |
-| 5 · Words | A small word list |
+Prices: `GET /api/prices`. Example: a Standard 10 s video costs 18 credits = 1 + 2 + 15.
 
 ---
 
@@ -62,29 +50,26 @@ The page is [static/guide.html](../static/guide.html).
 
 | Word | Simple meaning |
 |---|---|
-| **API** | A set of web addresses that a program can call to ask for data or start work. |
-| **Route / endpoint** | One address in the API, for example `POST /videos`. |
-| **GET / POST** | Two kinds of web requests. GET = "give me data". POST = "here is data, do something". |
-| **JSON** | A text format for data. Looks like a Python dict: `{"id": "a1b2", "progress": 40}`. |
-| **FastAPI** | A Python library to build APIs quickly. |
-| **Uvicorn** | The program that runs the FastAPI app and listens for web requests. |
-| **Pydantic** | A library that checks the shape of data. FastAPI uses it. |
-| **Job** | One video order. It has an id, a status and a progress number. |
-| **Queue** | A waiting line. The first job in is the first job out. |
-| **Thread** | A second line of work inside the same program. It runs at the same time as the main part. |
-| **Template** | A style recipe in a `.json` file. It says which shots to make and what text to show. |
-| **Shot** | One short video clip (4 seconds). A video has 2 shots. |
-| **Start frame** | The first picture of a shot. It is the product on a dark background. |
-| **Seed** | A number that controls random choices. Same seed = same result. |
-| **Engine** | The part that makes the moving shots. `demo` (no AI) or `local` (real AI). |
-| **PyTorch** (`torch`) | A Python library to run AI models, on the CPU or GPU. |
-| **GPU / MPS** | The graphics chip. It runs AI much faster. On a Mac, PyTorch calls it `mps`. |
-| **Model** | A big file of numbers that an AI learned. Here: **LTX-Video**, about 28 GB of files. |
-| **Diffusers / Transformers** | Libraries from Hugging Face that load and run AI models. |
-| **Embedding** | A prompt turned into a list of numbers, so the AI can read it. |
-| **Pillow** (`PIL`) | A Python library to open, draw and save images. |
-| **FFmpeg** | A free command-line program that cuts, joins and changes videos. |
-| **Alpha** | The "see-through" part of an image. 0 = fully see-through, 255 = solid. |
+| **API** | Web addresses a program (here: React) calls to get data or start work. |
+| **Route** | One address in the API, for example `POST /api/orders`. |
+| **JSON** | A text format for data. Looks like a Python dict: `{"id": "a1b2c3d4", "status": "done"}`. |
+| **FastAPI** | The Python library that runs our API. |
+| **Uvicorn** | The program that runs the FastAPI app and listens for requests. |
+| **Pydantic** | Checks the shape of data. `class Plan(BaseModel)` = "a plan must have these fields". |
+| **PostgreSQL** | The database. It keeps orders and files safe when programs restart. |
+| **SQLModel** | Python classes that are also database tables (`class Order(SQLModel, table=True)`). |
+| **Celery** | Runs slow jobs in the background, in a separate program called a **worker**. |
+| **Redis** | Holds the waiting lines (**queues**) of jobs for Celery. |
+| **Order** | One customer request: one image or one video. Has an id like `54a42085`. |
+| **Status** | The step an order is in: `asking`, `waiting_answers`, `making_preview`, `waiting_preview_ok`, `making_result`, `done`. |
+| **Director** | The AI that asks the questions and writes the plan and the prompts. |
+| **Plan** | The director's recipe: pictures (with prompts), shots, texts, music. |
+| **Engine** | Who does a job: `fake` (fixed answers, $0) or `openrouter` (real AI). For video: `demo` or `comfyui`. |
+| **OpenRouter** | One website that gives access to many AI models with one key. |
+| **ComfyUI** | A program on this Mac that runs an AI video model (for Pro video). |
+| **FFmpeg** | A command-line program that makes, joins and changes videos. |
+| **Credit** | What the customer pays with. 1 credit = $0.008 today. |
+| **Fingerprint** | A short code made from "what went in" (prompt, photo, model). Same code = we can reuse the old file for free. |
 
 ---
 
@@ -92,256 +77,176 @@ The page is [static/guide.html](../static/guide.html).
 
 ```
 ekattor-studio/
-├── run.sh                  ← starts the server
-├── requirements.txt        ← the Python libraries the project needs
-├── README.md               ← short notes
-├── app/                    ← ALL the Python code
-│   ├── main.py             ← the web addresses (API routes)
-│   ├── jobs.py             ← the waiting line (queue) for videos
-│   ├── schemas.py          ← the shape of the data we send back
-│   ├── config.py           ← all settings in one place
-│   └── services/           ← the real work
-│       ├── reel_maker.py       ← the "manager": runs all steps in order
-│       ├── template_store.py   ← reads the style files
-│       ├── product_photo.py    ← removes the white background, makes start frames
-│       ├── prompt_builder.py   ← writes the AI prompts
-│       ├── video_engine.py     ← makes the moving shots (demo or real AI)
-│       └── video_editor.py     ← joins shots, adds text and music
-├── templates/              ← style recipes (.json). New style = new file
-├── static/                 ← the guide web page + a sample photo
-└── storage/
-    ├── uploads/            ← customer photos are saved here
-    └── outputs/<job id>/   ← each finished video and its helper files
+├── dev.sh                    ← starts Redis, the 2 workers and the API (card #28)
+├── .env                      ← your settings and secret key (NOT in git; copy .env.example)
+├── requirements.txt          ← the Python libraries
+├── app/                      ← ALL the Python code (about 3,900 lines)
+│   ├── main.py               ← builds the FastAPI app
+│   ├── config.py             ← all settings, read from .env
+│   ├── db.py                 ← the database connection
+│   ├── models.py             ← the 3 tables: Order, File, VersionFile
+│   ├── schemas.py            ← the JSON shapes React sends and gets
+│   ├── order_flow.py         ← the order statuses, and which action is allowed when
+│   ├── worker.py             ← Celery: the 3 background jobs, and run_step (the safe wrapper)
+│   ├── routes/
+│   │   └── orders.py         ← every API route  ★ start reading here
+│   └── services/             ← the real work
+│       ├── director.py           ← the AI director's 4 jobs
+│       ├── director_shapes.py    ← the shapes (Question, Plan) and the rules that check the AI
+│       ├── fake_ai.py            ← the fake director (fixed answers, $0)
+│       ├── fallback_questions.py ← hand-made questions when the AI fails
+│       ├── openrouter.py         ← talks to OpenRouter (text and images), reads the real cost
+│       ├── image_maker.py        ← makes or upgrades a picture (fake or real)
+│       ├── result_maker.py       ← makes the preview and the final image or video
+│       ├── standard_video.py     ← Standard video: pictures + camera moves
+│       ├── video_editor.py       ← FFmpeg: moving clips, join, text, music
+│       ├── text_drawer.py        ← draws English and Bangla text on pictures
+│       ├── files.py              ← where files go, fingerprints, reuse
+│       ├── estimator.py          ← the price list and order totals
+│       └── video_engines/        ← Pro video: demo.py (FFmpeg) and comfyui.py (AI)
+├── prompts/                  ← the director's instructions, as plain text files
+├── workflows/                ← the ComfyUI workflow file for Pro video
+├── tests/                    ← 290 tests (pytest)
+├── static/sample-attar.png   ← a sample photo to try
+└── storage/orders/<id>/      ← each order's photos, previews and results
 ```
-
-The code is small: about **860 lines of Python** in 10 files. You can read all of it.
 
 ---
 
 ## 4. Start the project on your Mac
 
-### Start the server
+The full install steps are in [README.md](../README.md). In short:
 
 ```bash
-cd ~/Projects/ekattor-studio
-./run.sh                       # demo engine: fast, no AI
-VIDEO_ENGINE=local ./run.sh    # real AI on this Mac (slow)
+./dev.sh                                   # start everything; Ctrl+C stops everything
+curl http://127.0.0.1:8000/api/health      # {"redis":true,"comfyui":false,"openrouter_key":false}
 ```
 
-Then open:
+Then open **http://127.0.0.1:8000/docs** and try the routes.
 
-| Address | What you see |
-|---|---|
-| http://127.0.0.1:8000 | The guide page |
-| http://127.0.0.1:8000/docs | Automatic API docs. FastAPI makes this page for you. You can test every route here. |
+### Fake or real
 
-To stop the server, press `Ctrl + C` in the terminal.
+The engines are settings in `.env`:
 
-### What `run.sh` does
+| Setting | `fake` / `demo` ($0) | real |
+|---|---|---|
+| `DIRECTOR_ENGINE` | `fake`: fixed questions and plans | `openrouter`: the `DIRECTOR_MODEL` |
+| `IMAGE_ENGINE` | `fake`: a copy of her photo | `openrouter`: the `IMAGE_MODEL` |
+| `VIDEO_ENGINE` (Pro only) | `demo`: FFmpeg zoom | `comfyui`: AI video on this Mac |
 
-It runs this one line ([run.sh:6](../run.sh#L6)):
+After you change `.env`, stop `./dev.sh` (Ctrl+C) and start it again. The workers read the settings only when they start.
 
-```bash
-.venv/bin/uvicorn app.main:app --port 8000
-```
+### Reading the logs
 
-- `.venv` = the project's own Python and libraries (a "virtual environment").
-- `app.main:app` = "open the file `app/main.py` and use the variable called `app`".
-
-### Try the API from the terminal
-
-You can call the API with `curl` (a command-line tool for web requests). I ran these commands on 9 Dec 2026, and they worked.
-
-```bash
-# 1. Which engine is running?
-curl http://127.0.0.1:8000/info
-# {"engine":"demo","product_types":["perfume","watch","jewelry","cosmetics","clothing","other"]}
-
-# 2. Start a video
-curl -X POST http://127.0.0.1:8000/videos \
-  -F photo=@static/sample-attar.png \
-  -F template_id=price_offer -F name="Royal Attar" -F price="৳1200" -F offer="20% OFF" -F seed=42
-# {"id":"48c556f8","status":"waiting","step":"Waiting in line","progress":0,...}
-
-# 3. Ask how far it is (use your own id)
-curl http://127.0.0.1:8000/videos/48c556f8
-# {"id":"48c556f8","status":"done","progress":100,"video_url":"/files/48c556f8/video.mp4",...}
-```
-
-In the server terminal you will see the progress:
+All programs write into the same terminal. The name in front tells you who wrote it:
 
 ```
-[job 48c556f8]   2%  Preparing your photo
-[job 48c556f8]   5%  Demo shot 1 of 2
-[job 48c556f8]  47%  Demo shot 2 of 2
-[job 48c556f8]  92%  Adding text and music
-[job 48c556f8] 100%  Your video is ready
+[api] INFO:     127.0.0.1:59371 - "POST /api/orders HTTP/1.1" 202 Accepted
+[ai] Task app.worker.ask_questions_task[e9634cee...] received
+[ai] HTTP Request: POST https://openrouter.ai/api/v1/chat/completions "HTTP/1.1 200 OK"
+[ai] Task app.worker.ask_questions_task[e9634cee...] succeeded in 13.36s: None
 ```
-
-I tested only the **demo** engine. I did **not** test the **local** AI engine.
 
 ---
 
 ## 5. The big picture (code view)
 
-There are **two parts** that work at the same time:
+There are **3 kinds of programs** that work at the same time:
 
-1. **The web part** answers requests at once. It never waits for a video.
-2. **The worker** (a background thread) makes the videos one by one.
+1. **The API** answers React at once. It never waits for slow work.
+2. **The workers** do the slow work (AI calls, FFmpeg).
+3. **The database and Redis** connect them: the order is saved in PostgreSQL, and the job waits in Redis.
 
 ```
- Browser (guide.html)                  The Python server
- ────────────────────                  ─────────────────────────────────────────────
-
-  "Make video" click
-        │
-        │  POST /videos  (photo + form)
-        ├────────────────────────────▶  main.py  create_video()
-        │                                  │ 1. save photo to storage/uploads/
-        │                                  │ 2. make a Job, put it in the queue
-        │  ◀──── answer at once ───────────┘    (jobs.py)
-        │   {"id": "48c556f8", "status": "waiting"}
-        │
-        │                                ┌──────────────────────────────────────┐
-        │                                │ Worker thread (jobs.py worker())     │
-        │                                │   takes the next job from the queue  │
-        │                                │   calls ReelMaker.make(job)          │
-        │                                │      1. ProductPhoto   → start frames│
-        │                                │      2. PromptBuilder  → prompts     │
-        │                                │      3. VideoEngine    → shots       │
-        │                                │      4. VideoEditor    → final video │
-        │                                └──────────────────────────────────────┘
-        │
-        │  every 1 second: GET /videos/48c556f8
-        ├────────────────────────────▶  main.py  video_status()
-        │  ◀──── {"progress": 47, "step": "Demo shot 2 of 2"}
-        │
-        │  ... when "status" is "done":
-        │  GET /files/48c556f8/video.mp4
-        └────────────────────────────▶  the video file
+ React (or /docs)          API (uvicorn)                 Redis            Worker (Celery)
+ ────────────────          ─────────────                 ─────            ───────────────
+ POST /api/orders  ──▶  routes/orders.py
+                        1. check her choices
+                        2. save the Order (PostgreSQL)
+                        3. save her photo (storage/)
+                        4. send the job  ─────────────▶  "ai" line ─────▶  ask_questions_task
+ ◀── 202 {"status": "asking"} at once                                      run_step:
+                                                                             director.ask_questions
+                                                                             save questions
+                                                                             status = waiting_answers
+ GET /api/orders/{id} (every 1–2 s)
+ ◀── {"status": "waiting_answers", "questions": [...]}
 ```
 
-**Why this design?** Making a real AI video takes minutes. A web request should not wait that long. So the API gives a **job id** at once. The browser then asks again and again: "Is it ready?" This is called **polling**.
+**Why this design?** Writing questions takes about 10 seconds, and a video about 1 minute. A web
+request should not wait that long. So the API answers at once, and React asks again and again:
+"Is it ready?" This is called **polling**.
 
-**Why only one worker?** The Mac GPU has little memory. It can make only one AI video at a time. Other jobs wait in the queue.
+**Why 2 worker lines?** The "ai" line does 4 jobs at once (most time is waiting for OpenRouter).
+The "video" line does 1 at a time, because a Pro video uses the whole Mac GPU.
 
 ---
 
-## 6. Follow one video, step by step
+## 6. Follow one video order, step by step
 
-Read the code in this order. Each step has a link to the exact line.
+A real example: order `54a42085`, a Standard 10 s video ad for "Rose Attar" (card #30, real AI).
 
-### Step 1 — The server starts
-
-File: [app/main.py:32-42](../app/main.py#L32-L42)
-
-When Uvicorn starts, Python runs `main.py` from top to bottom **once**:
-
-1. `app = FastAPI(...)` makes the web app.
-2. `templates = TemplateStore()` reads all `.json` files in `templates/`.
-3. `jobs = JobQueue(ReelMaker(templates))` makes the queue. This also **starts the worker thread**.
-4. `app.mount("/files", ...)` lets the browser download files from `storage/outputs/`.
-
-### Step 2 — The browser sends the photo
-
-File: [static/guide.html:311-326](../static/guide.html#L311-L326)
-
-JavaScript puts the photo and form into a `FormData` and sends `POST /videos`.
-
-### Step 3 — FastAPI receives it
-
-File: [app/main.py:83-110](../app/main.py#L83-L110) — function `create_video()`
-
-1. Checks that the template exists. If not, it answers with error **404** (not found).
-2. Saves the photo with a random name, for example `storage/uploads/98547caa.png`.
-3. Makes a `Job` and adds it to the queue.
-4. If `seed` is 0, it picks a random seed.
-5. Answers at once with the job info.
-
-### Step 4 — The worker takes the job
-
-File: [app/jobs.py:59-72](../app/jobs.py#L59-L72) — function `worker()`
-
-```python
-while True:
-    job = self.line.get()          # waits here until a job comes
-    job.status = "working"
-    try:
-        job.video_path = str(self.reel_maker.make(job))
-        job.status = "done"
-    except Exception as error:     # if anything breaks, mark the job "failed"
-        job.status = "failed"
+```
+asking ──▶ waiting_answers ──▶ making_preview ──▶ waiting_preview_ok ──▶ making_result ──▶ done
+   ▲              │                   ▲                    │                   ▲
+ Next          answers            (worker)             Generate            (worker)
 ```
 
-### Step 5 — The manager runs 4 steps
+### Step 1 — Next: the order is made
 
-File: [app/services/reel_maker.py:24-63](../app/services/reel_maker.py#L24-L63) — function `make()`
+File: [app/routes/orders.py](../app/routes/orders.py), function `create_order`
 
-**This is the most important function. Read it first.**
+1. `read_photo` and `check_choices`: a bad choice → error 422 with simple words.
+2. A new `Order` with `total_credits = 18` and `paid_credits = 1`.
+3. `save_photo`: `storage/orders/54a42085/photo_1.png`, and a row in the `File` table.
+4. `send_job(... worker.ask_questions_task ...)`: the job goes into Redis. Answer 202 at once.
 
-| # | What happens | Class used | Files made in `storage/outputs/<job id>/` |
+### Step 2 — The worker writes the questions
+
+File: [app/worker.py](../app/worker.py), `ask_questions_task` → `run_step` → `ask_questions_work`
+
+- `run_step` sets `busy = true`, runs the work, saves the next status, and **always** sets `busy = false` at the end, even after an error. An error becomes simple words in `order.error`.
+- `director.ask_questions` ([app/services/director.py](../app/services/director.py)) sends the prompt file `prompts/ask_questions.txt` and her photo to the AI.
+- The AI's answer is checked: `clean_questions`, `fill_missing_defaults`, `check_questions` ([director_shapes.py](../app/services/director_shapes.py)). Bad twice → the hand-made questions in `fallback_questions.py`.
+- The real cost is added to `order.real_cost_usd`. Status → `waiting_answers`.
+
+### Step 3 — She answers
+
+File: [app/routes/orders.py](../app/routes/orders.py), function `send_answers`
+
+`check_step` makes sure the order is in `waiting_answers` and not busy (otherwise 409). Her answers
+are saved, 2 credits are taken, and `preview_task` is sent.
+
+### Step 4 — The worker makes the preview
+
+File: [app/services/result_maker.py](../app/services/result_maker.py), function `make_preview`
+
+1. `upgrade_photos`: each photo made better by the image AI → `upgraded_15.png`.
+2. `director.write_plan`: the plan. `check_plan` makes sure a 10 s Standard video has 3 pictures; `fix_scene_seconds` makes them add up to 10 s.
+3. `director.write_image_prompt`, then `make_preview_image` → `preview_1.png`.
+
+Status → `waiting_preview_ok`. React shows the upgraded photos, `plan_text` and the preview picture.
+
+### Step 5 — Generate
+
+File: [app/routes/orders.py](../app/routes/orders.py), function `decide_preview`
+
+`{"ok": true}` → the rest of the credits (15), and `make_result_task` is sent.
+`{"ok": false, "changes": "use roses"}` → 2 extra credits, and a new preview.
+
+### Step 6 — The worker makes the video
+
+File: [app/services/result_maker.py](../app/services/result_maker.py), function `make_video_result`
+
+| # | What happens | Function | File made |
 |---|---|---|---|
-| 1 | Cut out the product, put it on a dark background | `ProductPhoto` | `start1.png`, `start2.png` |
-| 2 | Fill the template prompt with words | `PromptBuilder` | `prompts.txt` |
-| 3 | Make each moving shot | `DemoEngine` or `LocalLTXEngine` | `shot1.mp4`, `shot2.mp4` |
-| 4 | Join shots, add text and music | `VideoEditor` | `text0.png`..., `music.m4a`, **`video.mp4`** |
+| 1 | One AI picture per scene (a picture made before with the same fingerprint is reused) | `make_standard_video` → `make_picture` | `scene_image` files |
+| 2 | Each picture becomes a moving clip; the clips are joined with fades | `standard_video.animate` → `video_editor` | `video_v1_moving.mp4` |
+| 3 | Name and price drawn on top (ads only) | `video_editor.add_texts` (uses `text_drawer`) | `video_v1_text.mp4` |
+| 4 | Music | `video_editor.add_music` | **`result_v1.mp4`** |
 
-### Step 5.1 — Prepare the photo
-
-File: [app/services/product_photo.py](../app/services/product_photo.py)
-
-- `cut_out()` ([line 32](../app/services/product_photo.py#L32)): starts at the 4 corners and paints the white background pink (magenta) with "flood fill". Then every pink pixel becomes see-through.
-- `start_frame()` ([line 67](../app/services/product_photo.py#L67)): puts the product in the middle of a dark background. `hero` = full product. `closeup` = bigger product.
-- `background()` ([line 87](../app/services/product_photo.py#L87)): draws a color gradient, a soft glow, and 140 small gold dots.
-
-### Step 5.2 — Write the prompts
-
-File: [app/services/prompt_builder.py](../app/services/prompt_builder.py)
-
-A template prompt has empty **slots** in `{curly brackets}`:
-
-```
-Close-up of {product} made of {material}. ... {camera}.
-```
-
-`shot_prompts()` ([line 49](../app/services/prompt_builder.py#L49)) fills them. For product type `watch` and seed `3`:
-
-```
-Close-up of a luxury wristwatch made of polished metal. ... The camera slowly pulls back.
-```
-
-- `{product}`, `{material}`, `{extra}` come from the `PRODUCT_WORDS` dict ([line 19](../app/services/prompt_builder.py#L19)).
-- `{camera}` is a random choice from `CAMERA_MOVES`. The seed controls this choice.
-- `screen_texts()` ([line 58](../app/services/prompt_builder.py#L58)) fills `{name}`, `{price}`, `{offer}` for the text on the video. Empty texts are skipped.
-
-### Step 5.3 — Make the shots
-
-File: [app/services/video_engine.py](../app/services/video_engine.py)
-
-`get_engine()` ([line 36](../app/services/video_engine.py#L36)) picks the engine from `config.VIDEO_ENGINE`.
-
-| Engine | How it works | Time per shot |
-|---|---|---|
-| `DemoEngine` ([line 48](../app/services/video_engine.py#L48)) | No AI. FFmpeg makes a slow zoom on the start frame. The prompt is not used. | about 2 seconds |
-| `LocalLTXEngine` ([line 68](../app/services/video_engine.py#L68)) | Real AI. The LTX-Video model starts from the start frame and adds movement that matches the prompt. | about 2 minutes |
-
-Both classes have the **same method**: `make_shots(shots, report)`. So `reel_maker.py` does not care which one it uses. See [section 9](#9-pytorch-lessons-from-this-project) for the AI part.
-
-### Step 5.4 — Edit the video
-
-File: [app/services/video_editor.py](../app/services/video_editor.py)
-
-- `text_image()` ([line 36](../app/services/video_editor.py#L36)): Pillow draws gold text on a see-through PNG. It uses a Bangla font if the text has Bangla letters.
-- `join()` ([line 79](../app/services/video_editor.py#L79)): builds one long FFmpeg command. It makes all shots the same size, puts the text PNGs on top, and adds a 0.5-second fade between shots.
-- `add_music()` ([line 128](../app/services/video_editor.py#L128)): FFmpeg makes simple music from sine waves (pure tones) and adds it to the video.
-
-**Video length:** 2 shots × 4 seconds − 0.5 seconds fade = **7.5 seconds**.
-
-### Step 6 — The browser shows the video
-
-File: [static/guide.html:328-345](../static/guide.html#L328-L345) — function `watch()`
-
-Every second it calls `GET /videos/<id>` and moves the progress bar. When `status` is `"done"`, it shows the video from `video_url`.
+Every AI picture is saved with its **fingerprint** at once. If step 3 fails, "Try again" reuses
+the pictures for free. Status → `done`. The video is at `/files/orders/54a42085/result_v1.mp4`.
 
 ---
 
@@ -349,219 +254,178 @@ Every second it calls `GET /videos/<id>` and moves the progress bar. When `statu
 
 | File | Lines | What it does | What you can learn from it |
 |---|---|---|---|
-| [app/config.py](../app/config.py) | 50 | All settings | `pathlib.Path`, `os.getenv()` (read settings from the terminal), constants |
-| [app/schemas.py](../app/schemas.py) | 29 | Shape of API answers | Pydantic `BaseModel`, type hints, `Optional` |
-| [app/services/template_store.py](../app/services/template_store.py) | 34 | Reads style files | Classes, `json`, `glob()` to find files, dicts |
-| [app/services/prompt_builder.py](../app/services/prompt_builder.py) | 68 | Writes prompts | `str.format(**dict)`, `random.Random(seed)`, list building |
-| [app/jobs.py](../app/jobs.py) | 72 | The queue | `@dataclass`, `queue.Queue`, `threading.Thread`, `try/except` |
-| [app/main.py](../app/main.py) | 127 | The web addresses | FastAPI routes, file upload, `HTTPException`, static files |
-| [app/services/reel_maker.py](../app/services/reel_maker.py) | 63 | Runs all steps | How to split a big task into small classes, `enumerate`, `zip`, `lambda` |
-| [app/services/product_photo.py](../app/services/product_photo.py) | 109 | Image work | Pillow: open, draw, blur, paste, save. Pixels and RGBA colors |
-| [app/services/video_editor.py](../app/services/video_editor.py) | 139 | Video editing | `subprocess.run()` to call other programs, f-strings, FFmpeg |
-| [app/services/video_engine.py](../app/services/video_engine.py) | 167 | Makes shots | PyTorch, Diffusers, GPU memory, "same method, many classes" design |
+| [app/config.py](../app/config.py) | 113 | All settings | `pydantic-settings`: read `.env` into a class |
+| [app/models.py](../app/models.py) | 147 | The 3 tables | SQLModel tables, JSON columns, default values |
+| [app/order_flow.py](../app/order_flow.py) | 87 | The order statuses | A "state machine": a dict of allowed actions |
+| [app/routes/orders.py](../app/routes/orders.py) | 416 | Every API route | Forms, file upload, JSON bodies, `HTTPException`, `Depends` |
+| [app/worker.py](../app/worker.py) | 263 | Background jobs | Celery tasks, `try/except/finally`, retry after a network error |
+| [app/services/director.py](../app/services/director.py) | 214 | The AI director | Asking an AI for JSON, checking it, asking again |
+| [app/services/director_shapes.py](../app/services/director_shapes.py) | 271 | Shapes and rules | Pydantic models, `Literal`, rule functions that return True/False |
+| [app/services/openrouter.py](../app/services/openrouter.py) | 431 | Talks to OpenRouter | `httpx`, base64 images, reading the real cost, a 1-day price cache |
+| [app/services/result_maker.py](../app/services/result_maker.py) | 334 | Preview and result | Splitting a big job into small functions; reusing finished parts |
+| [app/services/files.py](../app/services/files.py) | 155 | Files and fingerprints | `pathlib`, `hashlib` (fingerprints) |
+| [app/services/video_editor.py](../app/services/video_editor.py) | 269 | FFmpeg | `subprocess.run()` to call other programs |
+| [app/services/text_drawer.py](../app/services/text_drawer.py) | 131 | Text on pictures | Pillow: fonts, layers, Bangla shaping |
+| [app/services/estimator.py](../app/services/estimator.py) | 124 | Prices | Simple math with a dict as a price list |
 
-### Python ideas you will meet, with a real example from the code
+### Python ideas you will meet
 
 | Idea | Where | Example |
 |---|---|---|
-| **f-string** | [jobs.py:40](../app/jobs.py#L40) | `f"[job {self.id}] {progress:3d}%  {step}"` |
-| **dataclass** (a class that only holds data) | [jobs.py:22](../app/jobs.py#L22) | `@dataclass class Job:` — Python writes `__init__` for you |
-| **default_factory** | [jobs.py:29](../app/jobs.py#L29) | Makes a **new** random id for every job |
-| **dict unpacking** `**` | [prompt_builder.py:55](../app/services/prompt_builder.py#L55) | `shot["prompt"].format(**slots)` |
-| **list comprehension** | [main.py:63-67](../app/main.py#L63-L67) | `[TemplateInfo(...) for t in templates.list()]` |
-| **lambda** (a small function with no name) | [reel_maker.py:52](../app/services/reel_maker.py#L52) | `lambda step, progress: job.update(step, ...)` |
-| **context manager** `with` | [main.py:100](../app/main.py#L100) | `with photo_path.open("wb") as f:` — closes the file for you |
-| **Path `/` operator** | [config.py:16](../app/config.py#L16) | `PROJECT_DIR / "templates"` joins folder names |
-| **import inside a function** | [video_engine.py:82](../app/services/video_engine.py#L82) | `import torch` only when the AI engine runs |
-| **seeded random** | [prompt_builder.py:47](../app/services/prompt_builder.py#L47) | `random.Random(seed)` — same seed, same choices |
+| **f-string** | `files.py` | `f"result_v{version}.mp4"` |
+| **Pydantic model** | `director_shapes.py` | `class Plan(BaseModel): plan_text: str` |
+| **`Literal`** (only these words are allowed) | `director_shapes.py` | `type: Literal["choice", "multi", "yesno", "text", "photo"]` |
+| **`try / except / finally`** | `worker.py`, `run_step` | `finally:` runs always, so `busy` is always cleared |
+| **raising your own error** | `director.py` | `raise DirectorError("... Please try again.")` |
+| **a function passed as a value** | `worker.py` | `run_step(order_id, ask_questions_work, "Preparing your questions")` |
+| **`with` (context manager)** | `db.py`, tests | closes the database session for you |
+| **Path `/`** | `files.py` | `order_dir(order.id) / "photo_1.png"` |
 
 ---
 
 ## 8. FastAPI lessons from this project
 
-All FastAPI code is in [app/main.py](../app/main.py).
+All routes are in [app/routes/orders.py](../app/routes/orders.py). The app is built in [app/main.py](../app/main.py).
 
 ### 8.1 A route is a normal function with a decorator
 
-A **decorator** is the `@...` line above a function. It adds extra behavior.
-
 ```python
-@app.get("/info")
-def info():
-    return {"engine": config.VIDEO_ENGINE, ...}
+@router.get("/orders/{order_id}", response_model=OrderOut)
+def get_order(order_id: str, session=Depends(get_session)):
+    ...
 ```
 
-FastAPI turns the returned dict into JSON for you.
+`{order_id}` in the address becomes the `order_id` argument. `response_model=OrderOut` checks the
+answer and shows its shape on `/docs`.
 
 ### 8.2 Three ways to get input
 
-| Kind | Example in the code | URL example |
+| Kind | Example in the code | Used by |
 |---|---|---|
-| **Path parameter** (part of the address) | `@app.get("/videos/{job_id}")` then `def video_status(job_id: str)` | `/videos/48c556f8` |
-| **Query parameter** (after `?`) | `def preview_prompts(template_id: str, product_type: str = "perfume", seed: int = 1)` | `/templates/gold_sparkle/prompts?product_type=watch&seed=3` |
-| **Form + file** (sent in the body) | `photo: UploadFile = File(...)`, `name: str = Form("")` | `POST /videos` |
+| **Path** (part of the address) | `order_id: str` | every `/orders/{order_id}/...` route |
+| **Form + file** | `photo: UploadFile = File(...)`, `tool: str = Form("")` | `POST /api/orders` |
+| **JSON body** | `body: AnswersIn` | `/answers`, `/preview`, `/edits` |
 
-FastAPI reads the **type hint** (`str`, `int`) and converts and checks the value. If you send `seed=abc`, FastAPI answers with error **422** by itself. You did not write that check.
+### 8.3 `Depends`: get the database session
 
-`File(...)` — the `...` means "this is required".
+`session=Depends(get_session)` asks FastAPI to open a database session for this request, and to
+close it after. Tests swap `get_session` for one that uses the test database.
 
-### 8.3 `response_model` checks the answer
+### 8.4 Errors with simple words
 
-```python
-@app.post("/videos", response_model=JobInfo)
-```
+| Code | Meaning | Example |
+|---|---|---|
+| 404 | not found | a wrong order id |
+| 409 | not now | answers sent while the order is still busy |
+| 422 | wrong input | `Pick 5, 8 or 10 seconds.` |
+| 202 | accepted, work goes on in the background | `POST /api/orders` |
 
-`JobInfo` is in [app/schemas.py](../app/schemas.py). FastAPI checks that the answer has these fields. It also shows them on the `/docs` page.
+### 8.5 Files and CORS
 
-### 8.4 Errors
-
-```python
-raise HTTPException(404, f"No template called '{template_id}'")
-```
-
-This stops the function and sends a 404 answer.
-
-### 8.5 Static files
-
-```python
-app.mount("/files", StaticFiles(directory=config.OUTPUT_DIR), name="files")
-```
-
-Any file in `storage/outputs/` can be downloaded at `/files/...`.
+`app.mount("/files", StaticFiles(...))` lets the browser download `storage/` files.
+`CORSMiddleware` lets the React app (another address, `http://localhost:5173`) call the API.
 
 ### 8.6 The `/docs` page
 
-Open http://127.0.0.1:8000/docs. Click a route, then **Try it out**. This is the fastest way to learn what each route does.
-
-### 8.7 Note: this project uses `def`, not `async def`
-
-FastAPI allows both. With `def`, FastAPI runs the function in a separate thread, so a slow function does not block other requests. This is a good, simple choice for beginners.
+Open http://127.0.0.1:8000/docs. Click a route, then **Try it out**. This is the fastest way to learn the API.
 
 ---
 
-## 9. PyTorch lessons from this project
+## 9. AI lessons from this project
 
-**Important:** this project does **not train** an AI. It only **uses** a model that is already trained. This is called **inference**. All PyTorch code is in `LocalLTXEngine` in [app/services/video_engine.py:68-167](../app/services/video_engine.py#L68-L167).
+This project does **not train** an AI. It **uses** AI models through OpenRouter (and ComfyUI for
+Pro video). There is no PyTorch code in `app/` any more: ComfyUI runs the video model.
 
-### 9.1 The AI steps
+### 9.1 Ask for JSON, then check it
 
 ```
- prompt text ──▶ T5 text encoder ──▶ embedding (numbers)
-                  (~9 GB, then removed from memory)
-                                          │
- start1.png ─────────────────────────────┐│
-                                         ▼▼
-                         LTX-Video model (~4 GB)
-                         8 small steps: noise ──▶ clear video
-                                          │
-                                          ▼
-                         VAE decoder: numbers ──▶ video frames
-                                          │
-                                          ▼
-                                     shot1.mp4
+prompts/write_plan.txt  ──▶  openrouter.chat_json  ──▶  JSON  ──▶  Plan.model_validate  ──▶  check_plan
+ (the instructions)          (photo + instructions)               (the shape)              (the rules)
 ```
 
-| Part | Simple meaning |
+### 9.2 Never fully trust the answer
+
+The first real run (card #30) showed that a cheap model breaks rules the prompt clearly gives:
+
+| The AI did | Our code does |
 |---|---|
-| **Tokenizer** | Cuts the prompt into small pieces (tokens). |
-| **Text encoder (T5)** | Turns the tokens into numbers (an embedding). |
-| **Transformer** | The main model. It starts with random noise and makes it look like a video, step by step. |
-| **Scheduler** | Decides how big each step is. |
-| **VAE** | Turns the model's small compressed numbers into real images. |
-| **Pipeline** | A Diffusers object that connects all these parts. |
+| no default for some questions | `fill_missing_defaults`: the first option |
+| `"default: "` inside the options | `clean_questions` drops it |
+| 1 picture for a 10 s video | `check_plan` → ask once more |
+| seconds that do not add up | `fix_scene_seconds` shares them equally |
 
-### 9.2 PyTorch ideas in the code
+**Rule:** fix small mistakes in code; ask again for big ones; after 2 bad answers, use a safe fallback or a clear error.
 
-| Idea | Line | What it means |
-|---|---|---|
-| `torch.backends.mps.is_available()` | [85](../app/services/video_engine.py#L85) | Is the Mac GPU there? If not, use the CPU. |
-| `torch.bfloat16` | [86](../app/services/video_engine.py#L86) | Use smaller numbers (16-bit). It uses half the memory of 32-bit. |
-| `.to(self.device)` | [109](../app/services/video_engine.py#L109) | Move the model to the GPU. |
-| `with torch.no_grad():` | [113](../app/services/video_engine.py#L113) | "We are not training." PyTorch does not keep extra data, so it uses less memory. |
-| `torch.Generator().manual_seed(shot.seed)` | [159](../app/services/video_engine.py#L159) | Same seed = same video. |
-| `del pipe` + `gc.collect()` + `torch.mps.empty_cache()` | [98-99](../app/services/video_engine.py#L98-L99), [164-167](../app/services/video_engine.py#L164-L167) | Remove the model and give the GPU memory back. |
+### 9.3 Fakes for tests
 
-### 9.3 The memory plan
+Every test uses fakes (`fake_ai.py`, a fake `chat_json`). So 290 tests run in about 15 seconds
+and cost $0. Real runs are done by hand, on purpose (card #30).
 
-The Mac has 16 GB of memory. The text encoder (~9 GB) and the video model (~4 GB) together are too big. So the code:
+### 9.4 Know the real cost
 
-1. Loads the text encoder, reads **all** prompts, then deletes it.
-2. Then loads the video model and makes **all** shots.
+OpenRouter sends the real cost of each call (`read_cost` in `openrouter.py`). It is added up in
+`order.real_cost_usd`. Compare it with the price list after every model change.
 
-This is a real trick that AI engineers use on small machines.
+### 9.5 Where to learn PyTorch next
 
-### 9.4 Where the model files are
-
-[app/config.py:23-25](../app/config.py#L23-L25) points to `~/Documents/ai-studio/model-lab/models`. The files are not in this project folder.
-
-### 9.5 What this project does NOT teach about PyTorch
-
-To learn these, you need other small projects:
-
-- Tensors (PyTorch arrays) and math with them
-- Building your own model with `nn.Module`
-- Training: loss, optimizer, `loss.backward()`
-
-A good next step: the official "Learn the Basics" tutorial at https://pytorch.org/tutorials/beginner/basics/intro.html
+This project does not teach tensors, building models or training. A good next step: the official
+"Learn the Basics" tutorial at https://pytorch.org/tutorials/beginner/basics/intro.html
 
 ---
 
 ## 10. A learning plan with small exercises
 
-Do these in order. Use the **demo** engine. It is fast and needs no AI.
+Use fake mode. It is fast and costs $0. Run the tests after each change:
+`DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib .venv/bin/pytest -q`
 
-### Week 1 — Python and the project flow
+### Week 1 — Python and the order flow
 
-| # | Task | File to change | How to check |
+| # | Task | Where | How to check |
 |---|---|---|---|
-| 1 | Read `reel_maker.py` and write the 4 steps on paper | — | — |
-| 2 | Add a new product type `"shoes"` | [prompt_builder.py:19](../app/services/prompt_builder.py#L19) | Restart. Open the Prompt lab tab. Pick `shoes`. |
-| 3 | Add a new camera move, for example `"The camera slowly moves up"` | [prompt_builder.py:29](../app/services/prompt_builder.py#L29) | Try different seeds in the Prompt lab |
-| 4 | Make a new style: copy `gold_sparkle.json` to `my_style.json`, change `id` and `name` | [templates/](../templates/) | Restart. The new style shows on the page. No Python change needed. |
-| 5 | Add a new background theme `"green"` | [product_photo.py:18](../app/services/product_photo.py#L18) | Use it in your template's `"themes"` list |
+| 1 | Run one video order in `/docs`. Write down each status you see. | — | Compare with section 6 |
+| 2 | Read `order_flow.py`. Which actions are allowed in `done`? | [order_flow.py](../app/order_flow.py) | `ACTIONS` |
+| 3 | Change a fake question text | [fake_ai.py](../app/services/fake_ai.py) | Restart `./dev.sh`, make an order |
+| 4 | Add a new category to the hand-made questions | [fallback_questions.py](../app/services/fallback_questions.py) | Add a test like the others |
 
 ### Week 2 — FastAPI
 
 | # | Task | Hint |
 |---|---|---|
-| 6 | Add `GET /hello` that returns `{"message": "hi"}` | Copy the `info()` route |
-| 7 | Add `GET /videos` that lists all jobs | Loop over `jobs.jobs.values()` and use `job_info()` |
-| 8 | Add `DELETE /videos/{job_id}` that deletes the job's output folder | `shutil.rmtree()`. Return 404 if the job is not found |
-| 9 | Make `POST /videos` refuse files that are not images | Check `photo.content_type`. Raise `HTTPException(400, ...)` |
-| 10 | Add a Pydantic model for the `/info` answer | Add a class in `schemas.py`, use `response_model=` |
-
-After each change, open `/docs` and test it there.
+| 5 | Add `GET /api/hello` that returns `{"message": "hi"}` | Copy `get_health` |
+| 6 | Add `GET /api/orders/{id}/cost` that returns `real_cost_usd` | Use `load_order` |
+| 7 | Make the product name limit 60 letters | `MAX_NAME_LENGTH`; add a test that sends 61 letters and expects 422 |
 
 ### Week 3 — Images, video and AI
 
 | # | Task | Hint |
 |---|---|---|
-| 11 | Change the text color from gold to white | [video_editor.py:72](../app/services/video_editor.py#L72): `(246, 226, 180, 255)` |
-| 12 | Make a 3-shot template | Add a third item in `"shots"`. Video length becomes 11 seconds |
-| 13 | Make the demo zoom stronger | [video_engine.py:59](../app/services/video_engine.py#L59): change `0.08` to `0.2` |
-| 14 | Run one video with `VIDEO_ENGINE=local ./run.sh` | Watch the terminal. Compare the result with demo mode |
-| 15 | In Python, load PyTorch and check the GPU | `.venv/bin/python -c "import torch; print(torch.backends.mps.is_available())"` |
+| 8 | Make the zoom stronger | `camera_move` in [video_editor.py](../app/services/video_editor.py) |
+| 9 | Draw the text in white instead of gold | [text_drawer.py](../app/services/text_drawer.py) |
+| 10 | Add a rule: no two options in a question may be the same word in another case ("Roses", "roses") | `clean_options` in [director_shapes.py](../app/services/director_shapes.py) |
+| 11 | One real image ad (about $0.01). Read the questions and `real_cost_usd`. | Section 4, "Fake or real" |
 
 ### Tips while learning
 
-- **Restart the server** after you change Python or template files. Or start it with `--reload` so it restarts by itself: `.venv/bin/uvicorn app.main:app --port 8000 --reload`
-- **Look at the terminal** where the server runs. Errors show there with the full details.
-- **Look at `storage/outputs/<job id>/`**. You can open `start1.png`, `prompts.txt`, and `shot1.mp4` to see each step's result.
-- **Add `print()`** lines to see values while the code runs.
+- **Restart `./dev.sh`** after a Python change. Only the API reloads by itself; the workers do not.
+- **Look at the terminal.** Errors show there with the full details and the program's name.
+- **Look at `storage/orders/<id>/`.** You can open each photo, preview and result.
+- **Use `/docs`** to call one route at a time.
 
 ---
 
 ## 11. Known limits
 
-These are true for the code today (9 Dec 2026).
+These are true today (12 Dec 2026).
 
 | Limit | Why it matters |
 |---|---|
-| Jobs are kept in memory only | If the server restarts, `GET /videos/<id>` gives 404. The files in `storage/outputs/` stay. |
-| Uploaded photos are never deleted | `storage/uploads/` grows over time. |
-| Background removal works only for white or see-through backgrounds | A photo with a busy background will not cut out well. |
-| The music is a simple placeholder | Use a royalty-free music file for real videos. |
-| Fonts are macOS paths | [config.py:49-50](../app/config.py#L49-L50). On Linux or Windows, the text step will fail. |
-| FFmpeg must be installed | On this Mac it is at `/opt/homebrew/bin/ffmpeg`. |
-| No tests | There is no `tests/` folder. Writing tests with `pytest` is a good next exercise. |
-| Old `prompts.txt` files may look different | Some old output folders were made with older templates. For example `storage/outputs/8388bc6e/prompts.txt` has "The a golden perfume bottle". The current templates do not have this mistake. |
+| No login and no payments | Credits are counted, but nobody pays yet. Every order is open to anyone with its id. |
+| No React app yet | You test with `/docs` or `curl`. |
+| Files are kept on this Mac | `storage/` grows; nothing is deleted. A cloud image store comes later. |
+| Celery workers do not reload code | Restart `./dev.sh` after a change. |
+| Bangla text needs `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` | `dev.sh` sets it. Without it, Bangla text stops with `TextDrawError`. |
+| The prices are example numbers | Set after the models are chosen (D73). |
+| Pro video needs ComfyUI | Start it by hand. Not tested with the real AI yet. |
+| The cheap test models make small mistakes | See section 9.2 and the open points in [task-30](learning/task-30-first-real-run.md). |
+| Old folders `storage/uploads/` and `storage/outputs/` | Left over from the old version. Safe to delete. |
+| `run.sh` is gone | Use `./dev.sh`. |
