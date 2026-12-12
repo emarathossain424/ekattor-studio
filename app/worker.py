@@ -32,6 +32,7 @@ Her typed change (preview change or edit) waits on the order in order.pending_ch
 import logging
 
 from celery import Celery
+from kombu.exceptions import OperationalError
 
 from app import order_flow
 from app.config import settings
@@ -51,6 +52,9 @@ UNKNOWN_ERROR = "Something went wrong. Please try again."
 
 # Our own errors already have a simple message for her. We show it as it is.
 SIMPLE_ERRORS = (DirectorError, VideoError, TextDrawError)
+
+# What she sees if the job cannot even be put in the waiting line (Redis is not running).
+WORKER_NOT_RUNNING = "We could not start your job right now. Please try again in a minute."
 
 # No internet or a server error (OpenRouterError): try again this many more times,
 # waiting this many seconds first.
@@ -209,6 +213,10 @@ def run_with_network_retry(job, order_id, work, step_text):
 
 # --- Sending jobs, and "Try again" ------------------------------------------------------
 
+class WorkerNotRunning(Exception):
+    """The job could not be put in the waiting line (Redis is not running). Simple message inside."""
+
+
 # Which job to run again for each working status.
 JOB_FOR_STATUS = {
     order_flow.ASKING: ask_questions_task,
@@ -231,7 +239,18 @@ def send(session, job, order):
     queue = "ai"
     if job is make_result_task and order.quality == "pro":
         queue = "video"
-    job.apply_async(args=[order.id], queue=queue)
+
+    try:
+        job.apply_async(args=[order.id], queue=queue)
+    except OperationalError:
+        # Redis is not running, so no job is in the line. Without this, the order would
+        # stay busy forever with nothing working on it.
+        order.busy = False
+        order.error = WORKER_NOT_RUNNING
+        session.add(order)
+        session.commit()
+        log.error("send: could not put the job for order %s in the line (is Redis running?)", order.id)
+        raise WorkerNotRunning(WORKER_NOT_RUNNING)
 
 
 def retry(session, order):
