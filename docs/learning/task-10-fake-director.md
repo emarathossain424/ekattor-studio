@@ -2,11 +2,13 @@
 
 Card: `kanban-md show 10` · Date: 12 Dec 2026 · Status: done
 
+> **Moved in card #11:** the shapes and `check_questions()` now live in `app/services/director_shapes.py` (was `director.py`). `director.py` now holds the director's 4 AI jobs. See the task-11 note.
+
 ## In short
 
 - New file [app/services/fake_ai.py](../../app/services/fake_ai.py): a **fake director**. It gives fixed questions and fixed plans, with **no AI and cost 0**.
 - Its plans have the **right shape** for each order: image, Standard video or Pro video, and the length (5, 8 or 10 s).
-- New function `check_questions()` in [app/services/director.py](../../app/services/director.py): the 6 rules every question list must follow before Rina sees it.
+- New function `check_questions()` in [app/services/director_shapes.py](../../app/services/director_shapes.py): the 6 rules every question list must follow before Rina sees it.
 
 **Why a fake:** the whole flow (questions → preview → result) can now run in tests and while learning, without spending money and without internet.
 
@@ -17,7 +19,7 @@ Card: `kanban-md show 10` · Date: 12 Dec 2026 · Status: done
 | File | New? | What it is | Lines |
 |---|---|---|---|
 | [app/services/fake_ai.py](../../app/services/fake_ai.py) | new | The fake director: 4 jobs and 4 small helpers. **Read this first.** | 150 |
-| [app/services/director.py](../../app/services/director.py) | changed | `check_questions()` at the end, and 4 constants | 143 |
+| [app/services/director_shapes.py](../../app/services/director_shapes.py) | changed | `check_questions()` at the end, and 4 constants | 143 |
 | [tests/test_director.py](../../tests/test_director.py) | changed | 18 new tests; imports moved to the top | 292 |
 
 ---
@@ -138,7 +140,7 @@ Removes spaces at the start and end. `"   ".strip()` is `""`.
 .venv/bin/python -c "
 from app.models import Order
 from app.services import fake_ai
-from app.services.director import check_questions
+from app.services.director_shapes import check_questions
 
 order = Order(output_type='video', quality='pro', length_seconds=8, category='perfume', place='reel')
 questions, cost = fake_ai.ask_questions(order, [])

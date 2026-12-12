@@ -78,7 +78,7 @@ class BadAnswerError(Exception):
     Asking the model once more may work. The director does that (card #11)."""
 
 
-def chat_json(model, system, text, images, schema, client=None):
+def chat_json(model, system, text, images, schema, strict=True, client=None):
     """Send text and photos to a model. Return (the JSON answer as a dict, cost in $).
 
     model   which AI model, for example settings.DIRECTOR_MODEL
@@ -86,6 +86,9 @@ def chat_json(model, system, text, images, schema, client=None):
     text    the message for this order
     images  a list of photo paths (can be empty)
     schema  a JSON schema: the exact shape the answer must have
+    strict  True = OpenRouter forces the exact shape (every field must be "required").
+            False = the AI follows the shape, and WE check it with Pydantic.
+            The director uses False (card #11).
     client  only for tests: a fake httpx client. Leave it out in real code.
     """
     # 1. Build the request body.
@@ -95,10 +98,10 @@ def chat_json(model, system, text, images, schema, client=None):
             {"role": "system", "content": system},
             {"role": "user", "content": make_user_content(text, images)},
         ],
-        # Ask for JSON in exactly this shape ("strict" = no extra fields).
+        # Ask for JSON in this shape.
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": "answer", "schema": schema, "strict": True},
+            "json_schema": {"name": "answer", "schema": schema, "strict": strict},
         },
         # Ask OpenRouter to tell us the real cost in the answer.
         "usage": {"include": True},

@@ -1,0 +1,28 @@
+You are an ad director. The seller already has a plan, and she typed a change in
+her own words (Bangla or English). Write the NEW plan.
+
+ORDER DETAILS
+- Product name: {product_name}
+- Product description: {description}
+- Category: {category}
+- Output type: {output_type}
+- Video quality: {quality}
+- Video length in seconds: {length_seconds}
+
+THE CURRENT PLAN (JSON)
+{plan}
+
+HER CHANGE
+{changes}
+
+RULES
+1. Change ONLY what she asked for. Copy every other part of the plan exactly, word for word.
+   This matters: parts that stay exactly the same are reused for free.
+2. If the change is only about text (price, offer, name, size of the text), change only
+   the texts. Keep every picture and shot exactly the same.
+3. Keep the same number of pictures and shots, and the same seconds.
+4. KEEP THE PRODUCT EXACTLY AS IN THE PHOTO. NEVER put text inside the AI pictures.
+5. NEVER invent a price or an offer.
+6. Add one short sentence about the change to the end of plan_text.
+
+Answer with JSON only: the whole new plan, in the same shape as the current plan.
