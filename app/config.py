@@ -20,6 +20,7 @@ Every other file reads settings like this:
     print(settings.VIDEO_ENGINE)
 """
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -40,14 +41,29 @@ class Settings(BaseSettings):
 
     # --- OpenRouter (the director AI and the image AI) ---------------
     OPENROUTER_API_KEY: str = ""          # secret! only in .env, never in code
-    DIRECTOR_MODEL: str = ""              # a model that can read images and answer JSON
-    IMAGE_MODEL: str = ""                 # a model that can edit images
+
+    # --- Which AI model does each job? (decision D74) ----------------
+    # Never write a model name in other Python files. Read it from here,
+    # so you can change a model in .env without touching code.
+    # The defaults are the cheap TEST models. See .env.example for the
+    # PRODUCTION models.
+    DIRECTOR_MODEL: str = "google/gemini-3.1-flash-lite"   # reads the photo, asks questions, plans
+    IMAGE_MODEL: str = "black-forest-labs/flux-3-image-klein"   # final image, preview, scenes
+    # Which OpenRouter address the image model uses:
+    #   "images" = POST /images            (Flux, Seedream)
+    #   "chat"   = POST /chat/completions  (Gemini)
+    IMAGE_API: Literal["images", "chat"] = "images"
+    # Photo upgrade (clean and sharpen her photo). Empty = same as the image model.
+    UPGRADE_MODEL: str = ""
+    UPGRADE_API: Literal["images", "chat", ""] = ""
+    VIDEO_MODEL: str = ""                 # for a future OpenRouter video engine (VIDEO_ENGINE="openrouter")
+    COMFYUI_WORKFLOW: str = "ltx_image_to_video.json"   # which file in workflows/ ComfyUI runs
 
     # --- Which engine does the work? ---------------------------------
     # "fake"  = no AI, fixed answers, $0. Good for learning and tests.
     DIRECTOR_ENGINE: str = "fake"         # "fake" or "openrouter"
     IMAGE_ENGINE: str = "fake"            # "fake" or "openrouter"
-    VIDEO_ENGINE: str = "demo"            # "demo" (FFmpeg, no AI) or "comfyui" (later "fal")
+    VIDEO_ENGINE: str = "demo"            # "demo" (FFmpeg, no AI), "comfyui" (AI on this Mac), later "openrouter"
 
     # --- Other programs ----------------------------------------------
     COMFYUI_URL: str = "http://127.0.0.1:8188"
@@ -82,6 +98,15 @@ class Settings(BaseSettings):
     # --- Fonts for text drawn on images and videos -------------------
     FONT_ENGLISH: str = "/System/Library/Fonts/Supplemental/Didot.ttc"
     FONT_BANGLA: str = "/System/Library/Fonts/Supplemental/Bangla Sangam MN.ttc"
+
+    # --- Small helpers -----------------------------------------------
+    def upgrade_model(self) -> str:
+        """The model for the photo upgrade. If UPGRADE_MODEL is empty, use IMAGE_MODEL."""
+        return self.UPGRADE_MODEL or self.IMAGE_MODEL
+
+    def upgrade_api(self) -> str:
+        """The API for the photo upgrade. If UPGRADE_API is empty, use IMAGE_API."""
+        return self.UPGRADE_API or self.IMAGE_API
 
 
 # One shared Settings object. Import this one everywhere.
